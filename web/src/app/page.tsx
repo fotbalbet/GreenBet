@@ -27,8 +27,9 @@ export default async function HomePage() {
   const { data: fixturesData, error: fixErr } = await supabase
     .from("fixtures")
     .select("*")
+    .gte("match_date", todayStart.toISOString())
     .order("match_date", { ascending: true })
-    .limit(120);
+    .limit(500);
 
   const { data: predsData, error: predErr } = await supabase
     .from("predictions")
