@@ -1,0 +1,71 @@
+import { createClient } from "@supabase/supabase-js";
+import DashboardClient, { MatchRow } from "./DashboardClient";
+
+export const dynamic = "force-dynamic";
+
+export default async function HomePage() {
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+
+  if (!supabaseUrl || !supabaseAnonKey) {
+    return (
+      <main className="mx-auto max-w-4xl px-4 py-12">
+        <div className="rounded-xl border border-amber-500/30 bg-amber-950/30 p-6 text-amber-200">
+          <h1 className="text-lg font-semibold">Lipsesc variabilele Supabase în Vercel</h1>
+          <p className="mt-2 text-sm text-amber-200/80">
+            Adaugă <code className="rounded bg-black/40 px-1.5 py-0.5">NEXT_PUBLIC_SUPABASE_URL</code> și{" "}
+            <code className="rounded bg-black/40 px-1.5 py-0.5">NEXT_PUBLIC_SUPABASE_ANON_KEY</code> în{" "}
+            <strong>Vercel → Project Settings → Environment Variables</strong>, apoi reîncarcă aplicația.
+          </p>
+        </div>
+      </main>
+    );
+  }
+
+  const supabase = createClient(supabaseUrl, supabaseAnonKey);
+
+  const { data: fixturesData, error: fixErr } = await supabase
+    .from("fixtures")
+    .select("*")
+    .order("match_date", { ascending: true })
+    .limit(120);
+
+  const { data: predsData, error: predErr } = await supabase
+    .from("predictions")
+    .select("*");
+
+  if (fixErr || predErr) {
+    return (
+      <main className="mx-auto max-w-4xl px-4 py-12">
+        <div className="rounded-xl border border-rose-500/30 bg-rose-950/30 p-6 text-rose-200">
+          <h1 className="text-lg font-semibold">Eroare la citirea datelor din Supabase</h1>
+          <p className="mt-2 text-sm">{fixErr?.message || predErr?.message}</p>
+        </div>
+      </main>
+    );
+  }
+
+  const predMap = new Map<number, Record<string, unknown>>();
+  for (const p of predsData ?? []) {
+    predMap.set(Number(p.fixture_id), p);
+  }
+
+  const matches: MatchRow[] = (fixturesData ?? []).map((f) => ({
+    fixture_id: Number(f.fixture_id),
+    league_id: f.league_id ? Number(f.league_id) : null,
+    league_name: f.league_name ?? "Ligă necunoscută",
+    season: f.season ? Number(f.season) : null,
+    match_date: f.match_date ?? "",
+    status: f.status ?? "",
+    referee: f.referee ?? null,
+    home_team_id: f.home_team_id ? Number(f.home_team_id) : null,
+    home_team_name: f.home_team_name ?? "Gazde",
+    away_team_id: f.away_team_id ? Number(f.away_team_id) : null,
+    away_team_name: f.away_team_name ?? "Oaspeți",
+    home_goals: f.home_goals !== null ? Number(f.home_goals) : null,
+    away_goals: f.away_goals !== null ? Number(f.away_goals) : null,
+    prediction: (predMap.get(Number(f.fixture_id)) as MatchRow["prediction"]) ?? null,
+  }));
+
+  return <DashboardClient initialMatches={matches} />;
+}
