@@ -24,6 +24,9 @@ export default async function HomePage() {
 
   const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
+  
   const { data: fixturesData, error: fixErr } = await supabase
     .from("fixtures")
     .select("*")
