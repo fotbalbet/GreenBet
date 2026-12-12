@@ -1,5 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
-import DashboardClient, { MatchRow } from "./DashboardClient";
+import DashboardClient, { MatchRow, PredictionData } from "./DashboardClient";
 
 export const dynamic = "force-dynamic";
 
@@ -45,27 +45,32 @@ export default async function HomePage() {
     );
   }
 
-  const predMap = new Map<number, Record<string, unknown>>();
+  const predMap = new Map<number, PredictionData>();
   for (const p of predsData ?? []) {
-    predMap.set(Number(p.fixture_id), p);
+    const row = p as Record<string, unknown>;
+    predMap.set(Number(row.fixture_id), row as unknown as PredictionData);
   }
 
-  const matches: MatchRow[] = (fixturesData ?? []).map((f) => ({
-    fixture_id: Number(f.fixture_id),
-    league_id: f.league_id ? Number(f.league_id) : null,
-    league_name: f.league_name ?? "Ligă necunoscută",
-    season: f.season ? Number(f.season) : null,
-    match_date: f.match_date ?? "",
-    status: f.status ?? "",
-    referee: f.referee ?? null,
-    home_team_id: f.home_team_id ? Number(f.home_team_id) : null,
-    home_team_name: f.home_team_name ?? "Gazde",
-    away_team_id: f.away_team_id ? Number(f.away_team_id) : null,
-    away_team_name: f.away_team_name ?? "Oaspeți",
-    home_goals: f.home_goals !== null ? Number(f.home_goals) : null,
-    away_goals: f.away_goals !== null ? Number(f.away_goals) : null,
-    prediction: (predMap.get(Number(f.fixture_id)) as MatchRow["prediction"]) ?? null,
-  }));
+  const matches: MatchRow[] = (fixturesData ?? []).map((raw) => {
+    const f = raw as Record<string, unknown>;
+    const fixtureId = Number(f.fixture_id);
+    return {
+      fixture_id: fixtureId,
+      league_id: f.league_id ? Number(f.league_id) : null,
+      league_name: typeof f.league_name === "string" ? f.league_name : "Ligă necunoscută",
+      season: f.season ? Number(f.season) : null,
+      match_date: typeof f.match_date === "string" ? f.match_date : "",
+      status: typeof f.status === "string" ? f.status : "",
+      referee: typeof f.referee === "string" ? f.referee : null,
+      home_team_id: f.home_team_id ? Number(f.home_team_id) : null,
+      home_team_name: typeof f.home_team_name === "string" ? f.home_team_name : "Gazde",
+      away_team_id: f.away_team_id ? Number(f.away_team_id) : null,
+      away_team_name: typeof f.away_team_name === "string" ? f.away_team_name : "Oaspeți",
+      home_goals: f.home_goals !== null && f.home_goals !== undefined ? Number(f.home_goals) : null,
+      away_goals: f.away_goals !== null && f.away_goals !== undefined ? Number(f.away_goals) : null,
+      prediction: predMap.get(fixtureId) ?? null,
+    };
+  });
 
   return <DashboardClient initialMatches={matches} />;
 }
