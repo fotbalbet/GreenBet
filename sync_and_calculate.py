@@ -430,71 +430,93 @@ def get_top_passers(supabase: Client, team_id: int, limit: int = 5) -> list[dict
     return formatted
 
 
-def calc_scoring_stats(home_stats: list[dict], away_stats: list[dict]) -> dict:
-    home_scored_count = sum(1 for r in home_stats if int(r.get("goals_for") or 0) > 0)
+def get_team_last_5_matches(
+    supabase: Client, team_id: int | None, team_name: str | None
+) -> list[dict]:
+    if not team_id:
+        return []
+
+    res = (
+        supabase.table("fixtures")
+        .select(
+            "fixture_id, match_date, league_name, status, "
+            "home_team_id, home_team_name, away_team_id, away_team_name, "
+            "home_goals, away_goals"
+        )
+        .or_(f"home_team_id.eq.{int(team_id)},away_team_id.eq.{int(team_id)}")
+        .in_("status", list(FINISHED_STATUSES))
+        .order("match_date", desc=True)
+        .limit(5)
+        .execute()
+    )
+
+    rows = res.data or []
+    formatted: list[dict] = []
+
+    for fix in rows[:5]:
+        hg = fix.get("home_goals")
+        ag = fix.get("away_goals")
+        has_goals = hg is not None and ag is not None
+        hg_int = int(hg) if has_goals else None
+        ag_int = int(ag) if has_goals else None
+
+        is_home = fix.get("home_team_id") == team_id
+        team_gf = (hg_int if is_home else ag_int) if has_goals else None
+        team_ga = (ag_int if is_home else hg_int) if has_goals else None
+
+        scored = bool(has_goals and team_gf is not None and team_gf > 0)
+        is_gg = bool(
+            has_goals
+            and hg_int is not None
+            and ag_int is not None
+            and hg_int > 0
+            and ag_int > 0
+        )
+        is_over_25 = bool(
+            has_goals
+            and hg_int is not None
+            and ag_int is not None
+            and (hg_int + ag_int) > 2
+        )
+
+        formatted.append({
+            "fixture_id": fix.get("fixture_id"),
+            "date": fix.get("match_date"),
+            "league_name": fix.get("league_name"),
+            "home_team": fix.get("home_team_name"),
+            "away_team": fix.get("away_team_name"),
+            "home_goals": hg_int,
+            "away_goals": ag_int,
+            "team_scored": scored,
+            "team_ga": team_ga,
+            "gg": is_gg,
+            "over_25": is_over_25,
+            "team_label": team_name,
+        })
+
+    return formatted
+
+
+def calc_last5_scoring_stats(home_last5: list[dict], away_last5: list[dict]) -> dict:
+    home_scored_count = sum(1 for m in home_last5 if m.get("team_scored"))
     home_scores_pct = (
-        round((home_scored_count / len(home_stats)) * 100.0, 1) if home_stats else 0.0
+        round((home_scored_count / len(home_last5)) * 100.0, 1) if home_last5 else 0.0
     )
 
-    away_scored_count = sum(1 for r in away_stats if int(r.get("goals_for") or 0) > 0)
+    away_scored_count = sum(1 for m in away_last5 if m.get("team_scored"))
     away_scores_pct = (
-        round((away_scored_count / len(away_stats)) * 100.0, 1) if away_stats else 0.0
+        round((away_scored_count / len(away_last5)) * 100.0, 1) if away_last5 else 0.0
     )
 
-    combined_recent = list(home_stats) + list(away_stats)
-    gg_count = sum(
-        1
-        for r in combined_recent
-        if int(r.get("goals_for") or 0) > 0 and int(r.get("goals_against") or 0) > 0
-    )
-    gg_pct = (
-        round((gg_count / len(combined_recent)) * 100.0, 1)
-        if combined_recent
-        else 0.0
-    )
+    combined = list(home_last5) + list(away_last5)
+    gg_count = sum(1 for m in combined if m.get("gg"))
+    gg_pct = round((gg_count / len(combined)) * 100.0, 1) if combined else 0.0
 
     return {
         "home_scores_pct": home_scores_pct,
         "away_scores_pct": away_scores_pct,
         "gg_pct": gg_pct,
     }
-
-
-def get_h2h_last_5(home_team_id: int | None, away_team_id: int | None) -> list[dict]:
-    if not home_team_id or not away_team_id or api_calls_used >= MAX_API_CALLS_PER_RUN:
-        return []
-
-    data = api_get(
-        "/fixtures/headtohead",
-        {"h2h": f"{int(home_team_id)}-{int(away_team_id)}", "last": 5},
-    )
-    items = data.get("response", [])
-    h2h_list: list[dict] = []
-
-    for item in items[:5]:
-        fix = item.get("fixture", {})
-        teams = item.get("teams", {})
-        goals = item.get("goals", {})
-
-        hg = goals.get("home")
-        ag = goals.get("away")
-        has_goals = hg is not None and ag is not None
-        hg_int = int(hg) if has_goals else None
-        ag_int = int(ag) if has_goals else None
-
-        h2h_list.append({
-            "fixture_id": fix.get("id"),
-            "date": fix.get("date"),
-            "league_name": item.get("league", {}).get("name"),
-            "home_team": teams.get("home", {}).get("name"),
-            "away_team": teams.get("away", {}).get("name"),
-            "home_goals": hg_int,
-            "away_goals": ag_int,
-            "gg": bool(has_goals and hg_int > 0 and ag_int > 0),
-            "over_25": bool(has_goals and (hg_int + ag_int) > 2),
-        })
-
-    return h2h_list
 
 
 def compute_match_prediction(
@@ -569,6 +591,8 @@ def compute_match_prediction(
 
     home_id = fix.get("home_team_id")
     away_id = fix.get("away_team_id")
+    home_last_5 = get_team_last_5_matches(supabase, home_id, fix.get("home_team_name"))
+    away_last_5 = get_team_last_5_matches(supabase, away_id, fix.get("away_team_name"))
 
     return {
         "fixture_id": fix["fixture_id"],
@@ -620,8 +644,9 @@ def compute_match_prediction(
             "away": get_top_passers(supabase, away_id, limit=5) if away_id else [],
         },
         "h2h_goals_json": {
-            **calc_scoring_stats(home_stats, away_stats),
-            "h2h_last_5": get_h2h_last_5(home_id, away_id),
+            **calc_last5_scoring_stats(home_last_5, away_last_5),
+            "home_last_5": home_last_5,
+            "away_last_5": away_last_5,
         },
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
