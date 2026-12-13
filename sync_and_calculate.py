@@ -316,7 +316,7 @@ def sync_team_passers(
     if league_id:
         params["league"] = league_id
 
-    player_rows = []
+    deduped_players: dict[tuple[int, int], dict] = {}
     page = 1
     total_pages = 1
 
@@ -328,6 +328,10 @@ def sync_team_passers(
 
         for entry in data.get("response", []):
             player_info = entry.get("player", {})
+            player_id = player_info.get("id")
+            if not player_id:
+                continue
+
             stats_list = entry.get("statistics", [])
             if not stats_list:
                 continue
@@ -344,9 +348,10 @@ def sync_team_passers(
             accuracy = int(passes.get("accuracy") or 0)
 
             if appearances > 0 or assists > 0 or key_passes > 0:
-                player_rows.append({
-                    "team_id": team_id,
-                    "player_id": player_info.get("id"),
+                key = (int(team_id), int(player_id))
+                deduped_players[key] = {
+                    "team_id": int(team_id),
+                    "player_id": int(player_id),
                     "player_name": player_info.get("name"),
                     "appearances": appearances,
                     "minutes": minutes,
@@ -355,9 +360,10 @@ def sync_team_passers(
                     "passes_total": passes_total,
                     "passes_accuracy": accuracy,
                     "updated_at": datetime.now(timezone.utc).isoformat(),
-                })
+                }
         page += 1
 
+    player_rows = list(deduped_players.values())
     if player_rows:
         supabase.table("player_stats").upsert(
             player_rows, on_conflict="team_id,player_id"
