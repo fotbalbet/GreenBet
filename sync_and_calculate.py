@@ -15,9 +15,64 @@ SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "").strip()
 DAYS_AHEAD = int(os.environ.get("DAYS_AHEAD", "1"))
 
 # Buget de siguranță per rulare de workflow (pentru a proteja limita de 7500/zi)
-MAX_API_CALLS_PER_RUN = int(os.environ.get("MAX_API_CALLS_PER_RUN", "600"))
+MAX_API_CALLS_PER_RUN = int(os.environ.get("MAX_API_CALLS_PER_RUN", "2500"))
 HISTORY_MATCHES_LIMIT = 10
+REFRESH_HOURS = int(os.environ.get("REFRESH_HOURS", "12"))
 FINISHED_STATUSES = {"FT", "AET", "PEN"}
+
+# Aceleași league_id-uri permise ca în DashboardClient.tsx
+ALLOWED_LEAGUE_IDS: set[int] = {
+    # Cupe Europene de Cluburi
+    2, 3, 848, 531,
+    # Naționale
+    1, 4, 5, 9, 10, 32, 960,
+    # Anglia
+    39, 40, 41, 42, 45, 48, 46, 528,
+    # Spania
+    140, 141, 143, 556,
+    # Italia
+    135, 136, 137, 547,
+    # Franța
+    61, 62, 66, 526,
+    # Germania
+    78, 79, 81, 529,
+    # România
+    283, 284, 285, 551,
+    # Austria
+    218, 219, 220,
+    # Belgia
+    144, 145, 147, 519,
+    # Danemarca
+    119, 120, 121,
+    # Elveția
+    207, 208, 209,
+    # Norvegia
+    103, 104, 105,
+    # Polonia
+    106, 107, 108, 727,
+    # Portugalia
+    94, 95, 96, 97, 550,
+    # Turcia
+    203, 204, 206, 552,
+    # Olanda
+    88, 89, 90, 543,
+    # Bulgaria
+    172, 174, 656,
+    # Cipru
+    318, 321, 522,
+    # Croația
+    210, 212, 658,
+    # Grecia
+    197, 199,
+    # Cehia
+    345, 347,
+    # Scoția
+    179, 181, 182,
+    # Suedia
+    113, 115,
+    # Slovacia
+    332, 334,
+}
 
 api_calls_used = 0
 
@@ -88,12 +143,15 @@ def sync_upcoming_fixtures(supabase: Client):
       teams = item.get("teams", {})
       goals = item.get("goals", {})
       fixture_id = fix.get("id")
+      league_id = league.get("id")
       if not fixture_id:
+        continue
+      if league_id is not None and int(league_id) not in ALLOWED_LEAGUE_IDS:
         continue
 
       rows.append({
           "fixture_id": fixture_id,
-          "league_id": league.get("id"),
+          "league_id": league_id,
           "league_name": league.get("name"),
           "season": league.get("season"),
           "match_date": fix.get("date"),
@@ -111,7 +169,10 @@ def sync_upcoming_fixtures(supabase: Client):
       supabase.table("fixtures").upsert(
           rows, on_conflict="fixture_id"
       ).execute()
-      print(f"Sincronizate {len(rows)} meciuri pentru data {target_date}.")
+      print(
+          f"Sincronizate {len(rows)} meciuri (ligile permise) pentru data"
+          f" {target_date}."
+      )
 
 
 def fetch_and_store_fixture_stats(
@@ -308,13 +369,11 @@ def sync_team_passers(
 def weighted_avg(values: list[float]) -> float:
   if not values:
     return 0.0
-  # Ponderație crescătoare spre meciurile mai recente
   weights = list(range(1, len(values) + 1))
   return sum(v * w for v, w in zip(values, weights)) / sum(weights)
 
 
 def poisson_over_prob(expected_total: float, line: float) -> float:
-  # Ex: line=2.5 -> P(X >= 3) = 1 - P(X <= 2)
   threshold = math.floor(line)
   prob = 1.0 - float(poisson.cdf(threshold, mu=max(expected_total, 0.05)))
   return round(max(0.0, min(100.0, prob * 100.0)), 2)
@@ -370,7 +429,6 @@ def get_top_passers(supabase: Client, team_id: int, limit: int = 5) -> list[dict
 def compute_match_prediction(
     supabase: Client, fix: dict, home_stats: list[dict], away_stats: list[dict]
 ) -> dict:
-  # Valori implicite sigure dacă istoricul e încă mic
   h_gf = weighted_avg([float(r.get("goals_for", 0)) for r in home_stats]) or 1.35
   h_ga = (
       weighted_avg([float(r.get("goals_against", 0)) for r in home_stats])
@@ -382,7 +440,6 @@ def compute_match_prediction(
       or 1.35
   )
 
-  # Medii de referință ale ligii / generale
   league_goal_avg = 1.35
   lambda_home = max(
       0.2, min(4.5, (h_gf * (a_ga / league_goal_avg) + h_gf) / 2.0 * 1.05)
@@ -391,7 +448,6 @@ def compute_match_prediction(
       0.2, min(4.5, (a_gf * (h_ga / league_goal_avg) + a_gf) / 2.0 * 0.95)
   )
 
-  # Matrice Poisson 1X2 (scoruri 0..7)
   max_goals = 7
   prob_1 = 0.0
   prob_x = 0.0
@@ -417,7 +473,6 @@ def compute_match_prediction(
 
   exp_goals_total = lambda_home + lambda_away
 
-  # Cornere
   h_corn_for = (
       weighted_avg([float(r.get("corners", 0)) for r in home_stats]) or 5.0
   )
@@ -435,7 +490,6 @@ def compute_match_prediction(
   exp_corners_away = round((a_corn_for + h_corn_ag) / 2.0, 2)
   exp_corners_total = round(exp_corners_home + exp_corners_away, 2)
 
-  # Șuturi pe poartă
   h_sot = (
       weighted_avg([float(r.get("shots_on_goal", 0)) for r in home_stats])
       or 4.5
@@ -448,7 +502,6 @@ def compute_match_prediction(
   exp_sot_away = round(a_sot * 0.97, 2)
   exp_sot_total = round(exp_sot_home + exp_sot_away, 2)
 
-  # Cartonașe (galbene + roșii)
   h_cards = weighted_avg([
       float(r.get("yellow_cards", 0) + r.get("red_cards", 0))
       for r in home_stats
@@ -461,7 +514,6 @@ def compute_match_prediction(
   exp_cards_away = round(a_cards, 2)
   exp_cards_total = round(exp_cards_home + exp_cards_away, 2)
 
-  # Faulturi
   h_fouls = (
       weighted_avg([float(r.get("fouls", 0)) for r in home_stats]) or 11.5
   )
@@ -495,101 +547,3 @@ def compute_match_prediction(
       },
       "shots_on_goal_json": {
           "expected_home": exp_sot_home,
-          "expected_away": exp_sot_away,
-          "expected_total": exp_sot_total,
-          "prob_home_over_45": poisson_over_prob(exp_sot_home, 4.5),
-          "prob_away_over_35": poisson_over_prob(exp_sot_away, 3.5),
-          "prob_total_over_85": poisson_over_prob(exp_sot_total, 8.5),
-          "prob_total_over_95": poisson_over_prob(exp_sot_total, 9.5),
-      },
-      "cards_json": {
-          "expected_home": exp_cards_home,
-          "expected_away": exp_cards_away,
-          "expected_total": exp_cards_total,
-          "prob_home_over_15": poisson_over_prob(exp_cards_home, 1.5),
-          "prob_away_over_15": poisson_over_prob(exp_cards_away, 1.5),
-          "prob_total_over_35": poisson_over_prob(exp_cards_total, 3.5),
-          "prob_total_over_45": poisson_over_prob(exp_cards_total, 4.5),
-      },
-      "fouls_json": {
-          "expected_home": exp_fouls_home,
-          "expected_away": exp_fouls_away,
-          "expected_total": exp_fouls_total,
-          "prob_home_over_115": poisson_over_prob(exp_fouls_home, 11.5),
-          "prob_away_over_115": poisson_over_prob(exp_fouls_away, 11.5),
-          "prob_total_over_225": poisson_over_prob(exp_fouls_total, 22.5),
-          "prob_total_over_245": poisson_over_prob(exp_fouls_total, 24.5),
-      },
-      "top_passers_json": {
-          "home": get_top_passers(supabase, home_id, limit=5) if home_id else [],
-          "away": get_top_passers(supabase, away_id, limit=5) if away_id else [],
-      },
-      "updated_at": datetime.now(timezone.utc).isoformat(),
-  }
-
-
-def main():
-  if not SUPABASE_URL or not SUPABASE_KEY:
-    raise RuntimeError(
-        "Lipsesc SUPABASE_URL sau SUPABASE_KEY din variabilele de mediu."
-    )
-
-  supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
-
-  # 1. Sincronizează meciurile zilei și zilelor următoare
-  sync_upcoming_fixtures(supabase)
-
-  # 2. Preia meciurile programate din baza de date
-  upcoming_res = (
-      supabase.table("fixtures")
-      .select("*")
-      .in_("status", ["NS", "TBD", "PST"])
-      .order("match_date", desc=False)
-      .limit(60)
-      .execute()
-  )
-  upcoming_matches = upcoming_res.data or []
-  print(f"Meciuri viitoare găsite pentru calcul: {len(upcoming_matches)}")
-
-  synced_teams_passers = set()
-  predictions_to_save = []
-
-  for fix in upcoming_matches:
-    home_id = fix.get("home_team_id")
-    away_id = fix.get("away_team_id")
-    season = fix.get("season")
-    league_id = fix.get("league_id")
-
-    # Asigură istoricul ultimelor meciuri pentru ambele echipe
-    if home_id:
-      ensure_team_history(supabase, home_id, season, league_id)
-    if away_id:
-      ensure_team_history(supabase, away_id, season, league_id)
-
-    # Sincronizează pasatorii o singură dată per echipă/sezon în această rulare
-    for tid in (home_id, away_id):
-      if tid and (tid, season) not in synced_teams_passers:
-        sync_team_passers(supabase, tid, season, league_id)
-        synced_teams_passers.add((tid, season))
-
-    home_stats = get_team_stats_series(supabase, home_id) if home_id else []
-    away_stats = get_team_stats_series(supabase, away_id) if away_id else []
-
-    pred = compute_match_prediction(supabase, fix, home_stats, away_stats)
-    predictions_to_save.append(pred)
-
-    if api_calls_used >= MAX_API_CALLS_PER_RUN:
-      print("S-a atins bugetul maxim de cereri API pentru această rulare.")
-      break
-
-  if predictions_to_save:
-    supabase.table("predictions").upsert(
-        predictions_to_save, on_conflict="fixture_id"
-    ).execute()
-    print(f"Salvate/actualizate {len(predictions_to_save)} predicții în Supabase.")
-
-  print(f"Total cereri API-Football folosite în această rulare: {api_calls_used}")
-
-
-if __name__ == "__main__":
-  main()
