@@ -430,6 +430,73 @@ def get_top_passers(supabase: Client, team_id: int, limit: int = 5) -> list[dict
     return formatted
 
 
+def calc_scoring_stats(home_stats: list[dict], away_stats: list[dict]) -> dict:
+    home_scored_count = sum(1 for r in home_stats if int(r.get("goals_for") or 0) > 0)
+    home_scores_pct = (
+        round((home_scored_count / len(home_stats)) * 100.0, 1) if home_stats else 0.0
+    )
+
+    away_scored_count = sum(1 for r in away_stats if int(r.get("goals_for") or 0) > 0)
+    away_scores_pct = (
+        round((away_scored_count / len(away_stats)) * 100.0, 1) if away_stats else 0.0
+    )
+
+    combined_recent = list(home_stats) + list(away_stats)
+    gg_count = sum(
+        1
+        for r in combined_recent
+        if int(r.get("goals_for") or 0) > 0 and int(r.get("goals_against") or 0) > 0
+    )
+    gg_pct = (
+        round((gg_count / len(combined_recent)) * 100.0, 1)
+        if combined_recent
+        else 0.0
+    )
+
+    return {
+        "home_scores_pct": home_scores_pct,
+        "away_scores_pct": away_scores_pct,
+        "gg_pct": gg_pct,
+    }
+
+
+def get_h2h_last_5(home_team_id: int | None, away_team_id: int | None) -> list[dict]:
+    if not home_team_id or not away_team_id or api_calls_used >= MAX_API_CALLS_PER_RUN:
+        return []
+
+    data = api_get(
+        "/fixtures/headtohead",
+        {"h2h": f"{int(home_team_id)}-{int(away_team_id)}", "last": 5},
+    )
+    items = data.get("response", [])
+    h2h_list: list[dict] = []
+
+    for item in items[:5]:
+        fix = item.get("fixture", {})
+        teams = item.get("teams", {})
+        goals = item.get("goals", {})
+
+        hg = goals.get("home")
+        ag = goals.get("away")
+        has_goals = hg is not None and ag is not None
+        hg_int = int(hg) if has_goals else None
+        ag_int = int(ag) if has_goals else None
+
+        h2h_list.append({
+            "fixture_id": fix.get("id"),
+            "date": fix.get("date"),
+            "league_name": item.get("league", {}).get("name"),
+            "home_team": teams.get("home", {}).get("name"),
+            "away_team": teams.get("away", {}).get("name"),
+            "home_goals": hg_int,
+            "away_goals": ag_int,
+            "gg": bool(has_goals and hg_int > 0 and ag_int > 0),
+            "over_25": bool(has_goals and (hg_int + ag_int) > 2),
+        })
+
+    return h2h_list
+
+
 def compute_match_prediction(
     supabase: Client, fix: dict, home_stats: list[dict], away_stats: list[dict]
 ) -> dict:
@@ -551,6 +618,10 @@ def compute_match_prediction(
         "top_passers_json": {
             "home": get_top_passers(supabase, home_id, limit=5) if home_id else [],
             "away": get_top_passers(supabase, away_id, limit=5) if away_id else [],
+        },
+        "h2h_goals_json": {
+            **calc_scoring_stats(home_stats, away_stats),
+            "h2h_last_5": get_h2h_last_5(home_id, away_id),
         },
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
