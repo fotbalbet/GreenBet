@@ -16,6 +16,7 @@ DAYS_AHEAD = int(os.environ.get("DAYS_AHEAD", "1"))
 
 # Buget de siguranță per rulare de workflow (pentru a proteja limita de 7500/zi)
 MAX_API_CALLS_PER_RUN = int(os.environ.get("MAX_API_CALLS_PER_RUN", "2500"))
+MAX_RUN_SECONDS = int(os.environ.get("MAX_RUN_SECONDS", "240"))
 HISTORY_MATCHES_LIMIT = 10
 REFRESH_HOURS = int(os.environ.get("REFRESH_HOURS", "12"))
 FINISHED_STATUSES = {"FT", "AET", "PEN"}
@@ -75,6 +76,15 @@ ALLOWED_LEAGUE_IDS: set[int] = {
 }
 
 api_calls_used = 0
+run_start_ts = time.monotonic()
+
+
+def time_budget_exceeded() -> bool:
+    return (time.monotonic() - run_start_ts) >= MAX_RUN_SECONDS
+
+
+def should_stop_loop() -> bool:
+    return api_calls_used >= MAX_API_CALLS_PER_RUN or time_budget_exceeded()
 
 
 def get_api_config():
@@ -99,16 +109,20 @@ def api_get(endpoint: str, params: dict | None = None) -> dict:
     global api_calls_used
     if not API_FOOTBALL_KEY:
         raise RuntimeError("Lipsește API_FOOTBALL_KEY din secrets.")
-    if api_calls_used >= MAX_API_CALLS_PER_RUN:
-        return {"response": [], "errors": {"budget": "Max calls per run reached"}}
+    if should_stop_loop():
+        return {"response": [], "errors": {"budget": "Budget or time limit reached"}}
 
     url = f"{BASE_URL}{endpoint}"
     api_calls_used += 1
     time.sleep(0.35)
 
-    resp = requests.get(url, headers=API_HEADERS, params=params or {}, timeout=25)
-    resp.raise_for_status()
-    payload = resp.json()
+    try:
+        resp = requests.get(url, headers=API_HEADERS, params=params or {}, timeout=20)
+        resp.raise_for_status()
+        payload = resp.json()
+    except requests.RequestException as exc:
+        print(f"[EROARE REȚEA API] {endpoint} -> {exc}", flush=True)
+        return {"response": [], "errors": {"network": str(exc)}}
 
     errors = payload.get("errors")
     if errors:
@@ -133,6 +147,8 @@ def parse_stat_int(stats_list: list[dict], stat_type: str) -> int:
 def sync_upcoming_fixtures(supabase: Client):
     today = datetime.now(timezone.utc).date()
     for offset in range(DAYS_AHEAD + 1):
+        if should_stop_loop():
+            break
         target_date = (today + timedelta(days=offset)).isoformat()
         data = api_get("/fixtures", {"date": target_date})
         rows = []
@@ -235,9 +251,7 @@ def fetch_and_store_fixture_stats(
 def ensure_team_history(
     supabase: Client, team_id: int, season: int | None, league_id: int | None
 ):
-    if not team_id or not season:
-        return
-    if api_calls_used >= MAX_API_CALLS_PER_RUN:
+    if not team_id or not season or should_stop_loop():
         return
 
     params = {"team": team_id, "season": season, "last": HISTORY_MATCHES_LIMIT}
@@ -292,7 +306,7 @@ def ensure_team_history(
         ).execute()
 
     for fid, h_id, a_id, h_g, a_g in finished_to_fetch:
-        if api_calls_used >= MAX_API_CALLS_PER_RUN:
+        if should_stop_loop():
             break
         existing = (
             supabase.table("team_match_stats")
@@ -309,7 +323,7 @@ def ensure_team_history(
 def sync_team_passers(
     supabase: Client, team_id: int, season: int | None, league_id: int | None
 ):
-    if not team_id or not season or api_calls_used >= MAX_API_CALLS_PER_RUN:
+    if not team_id or not season or should_stop_loop():
         return
 
     params = {"team": team_id, "season": season}
@@ -320,7 +334,7 @@ def sync_team_passers(
     page = 1
     total_pages = 1
 
-    while page <= total_pages and api_calls_used < MAX_API_CALLS_PER_RUN:
+    while page <= total_pages and not should_stop_loop():
         params["page"] = page
         data = api_get("/players", params)
         paging = data.get("paging", {})
@@ -672,6 +686,15 @@ def has_recent_prediction(supabase: Client, fixture_id: int) -> bool:
         return False
 
 
+def flush_predictions_batch(supabase: Client, batch: list[dict]) -> int:
+    if not batch:
+        return 0
+    supabase.table("predictions").upsert(batch, on_conflict="fixture_id").execute()
+    saved = len(batch)
+    batch.clear()
+    return saved
+
+
 def main():
     print("=== START sync_and_calculate ===", flush=True)
     if not SUPABASE_URL or not SUPABASE_KEY:
@@ -704,10 +727,18 @@ def main():
 
     synced_teams_passers = set()
     predictions_to_save = []
+    total_saved = 0
+    processed_count = 0
 
-    for fix in upcoming_matches:
+    for idx, fix in enumerate(upcoming_matches, start=1):
         if api_calls_used >= MAX_API_CALLS_PER_RUN:
             print("S-a atins bugetul maxim de cereri API pentru această rulare.", flush=True)
+            break
+        if time_budget_exceeded():
+            print(
+                f"S-a atins limita de timp per rulare ({MAX_RUN_SECONDS}s). Salvăm ce s-a calculat.",
+                flush=True,
+            )
             break
 
         fid = fix.get("fixture_id")
@@ -719,12 +750,19 @@ def main():
         season = fix.get("season")
         league_id = fix.get("league_id")
 
+        print(
+            f"[{idx}/{len(upcoming_matches)}] Calcul {fix.get('home_team_name')} vs {fix.get('away_team_name')} (id={fid}, API={api_calls_used})",
+            flush=True,
+        )
+
         if home_id:
             ensure_team_history(supabase, home_id, season, league_id)
-        if away_id:
+        if away_id and not should_stop_loop():
             ensure_team_history(supabase, away_id, season, league_id)
 
         for tid in (home_id, away_id):
+            if should_stop_loop():
+                break
             if tid and (tid, season) not in synced_teams_passers:
                 sync_team_passers(supabase, tid, season, league_id)
                 synced_teams_passers.add((tid, season))
@@ -734,13 +772,19 @@ def main():
 
         pred = compute_match_prediction(supabase, fix, home_stats, away_stats)
         predictions_to_save.append(pred)
+        processed_count += 1
+
+        if len(predictions_to_save) >= 10:
+            total_saved += flush_predictions_batch(supabase, predictions_to_save)
+            print(f"Progres: {total_saved} predicții salvate în Supabase până acum.", flush=True)
 
     if predictions_to_save:
-        supabase.table("predictions").upsert(
-            predictions_to_save, on_conflict="fixture_id"
-        ).execute()
-        print(f"Salvate/actualizate {len(predictions_to_save)} predicții în Supabase.", flush=True)
+        total_saved += flush_predictions_batch(supabase, predictions_to_save)
 
+    print(
+        f"Salvate/actualizate {total_saved} predicții în Supabase (procesate în buclă: {processed_count}).",
+        flush=True,
+    )
     print(f"Total cereri API-Football folosite în această rulare: {api_calls_used}", flush=True)
 
 
