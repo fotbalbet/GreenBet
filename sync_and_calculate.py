@@ -586,7 +586,7 @@ def main():
         .select("*")
         .in_("status", ["NS", "TBD", "PST"])
         .order("match_date", desc=False)
-        .limit(200)
+        .limit(2000)
         .execute()
     )
     raw_upcoming = upcoming_res.data or []
