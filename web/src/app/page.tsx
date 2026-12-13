@@ -32,7 +32,7 @@ export default async function HomePage() {
     .select("*")
     .gte("match_date", todayStart.toISOString())
     .order("match_date", { ascending: true })
-    .limit(500);
+    .limit(3000);
 
   const { data: predsData, error: predErr } = await supabase
     .from("predictions")
