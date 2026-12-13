@@ -93,6 +93,122 @@ function probBadgeClass(pct: number): string {
   return "bg-amber-500/15 text-amber-200 border-amber-500/30";
 }
 
+function normalizeCompText(value: string): string {
+  return value
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function isAllowedCompetition(leagueName: string, leagueId: number | null): boolean {
+  const allowedIds = new Set<number>([]);
+  if (leagueId !== null && allowedIds.has(leagueId)) {
+    return true;
+  }
+
+  const name = normalizeCompText(leagueName);
+  if (!name) return false;
+
+  const blockedKeywords = [
+    "u17", "u18", "u19", "u20", "u21", "u23",
+    "youth", "women", "feminin", "reserve", "reserves",
+    "amateur", "futsal", "beach", "esports",
+  ];
+  if (blockedKeywords.some((kw) => new RegExp(`\\b${kw}\\b`).test(name))) {
+    return false;
+  }
+
+  // Cupe europene de cluburi
+  const europeanClubCups = [
+    "uefa champions league", "champions league",
+    "uefa europa league", "europa league",
+    "uefa europa conference league", "conference league",
+  ];
+  if (europeanClubCups.some((c) => name.includes(c))) {
+    return true;
+  }
+
+  // Competiții / cupe ale naționalelor
+  const nationalTeamPatterns = [
+    "world cup", "fifa world cup", "euro", "european championship",
+    "nations league", "uefa nations league", "copa america",
+    "africa cup of nations", "afc asian cup", "gold cup",
+    "international friendly", "friendly international",
+    "world cup qualification", "euro qualification", "nations cup",
+  ];
+  if (nationalTeamPatterns.some((p) => name.includes(p))) {
+    return true;
+  }
+
+  // Anglia: primele 4 ligi + cupele interne
+  const englandAllowed = [
+    "premier league", "championship", "league one", "league two",
+    "efl league one", "efl league two", "efl championship",
+    "fa cup", "efl cup", "carabao cup", "efl trophy",
+  ];
+  if (englandAllowed.some((item) => name.includes(item))) {
+    return true;
+  }
+
+  // Țări cu primele 2 ligi + cupele lor
+  const twoTierCountries = [
+    { country: "spain", leagues: ["la liga", "segunda division", "la liga 2", "laliga", "laliga2"], cups: ["copa del rey", "super cup"] },
+    { country: "italy", leagues: ["serie a", "serie b"], cups: ["coppa italia", "supercoppa"] },
+    { country: "france", leagues: ["ligue 1", "ligue 2"], cups: ["coupe de france"] },
+    { country: "germany", leagues: ["bundesliga", "2 bundesliga"], cups: ["dfb pokal"] },
+    { country: "romania", leagues: ["liga i", "liga 1", "superliga", "liga ii", "liga 2"], cups: ["cupa romaniei"] },
+    { country: "austria", leagues: ["bundesliga", "2 liga", "erste liga"], cups: ["ofb cup", "cup"] },
+    { country: "belgium", leagues: ["pro league", "first division a", "first division b", "challenger pro league"], cups: ["belgian cup", "cup"] },
+    { country: "denmark", leagues: ["superliga", "1st division", "first division", "nordicbet liga"], cups: ["dbu pokalen", "landspokal", "cup"] },
+    { country: "switzerland", leagues: ["super league", "challenge league"], cups: ["schweizer cup", "swiss cup", "cup"] },
+    { country: "norway", leagues: ["eliteserien", "1st division", "obos ligaen"], cups: ["nm cupen", "cup"] },
+    { country: "poland", leagues: ["ekstraklasa", "i liga", "1 liga"], cups: ["puchar polski", "polish cup", "cup"] },
+    { country: "portugal", leagues: ["primeira liga", "liga portugal", "liga portugal 2", "segunda liga"], cups: ["taca de portugal", "taca da liga", "cup"] },
+    { country: "turkey", leagues: ["super lig", "1 lig", "tff 1 lig"], cups: ["turkiye kupasi", "turkish cup", "cup"] },
+    { country: "netherlands", leagues: ["eredivisie", "eerste divisie"], cups: ["knvb beker", "knvb cup", "cup"] },
+  ];
+
+  for (const entry of twoTierCountries) {
+    const mentionsCountry = name.includes(entry.country);
+    const matchesLeague = entry.leagues.some((l) => name.includes(l));
+    const matchesCup = entry.cups.some((c) => name.includes(c));
+    if ((matchesLeague || matchesCup) && (mentionsCountry || !name.includes(" "))) {
+      return true;
+    }
+    if (mentionsCountry && matchesCup) {
+      return true;
+    }
+  }
+
+  // Țări cu prima ligă + cupele lor
+  const oneTierCountries = [
+    { country: "bulgaria", leagues: ["first league", "parva liga"], cups: ["bulgarian cup", "cup"] },
+    { country: "cyprus", leagues: ["1st division", "first division", "cyprus league"], cups: ["cypriot cup", "cup"] },
+    { country: "croatia", leagues: ["hnl", "1 hnl", "football league"], cups: ["croatian cup", "cup"] },
+    { country: "greece", leagues: ["super league 1", "super league"], cups: ["greek cup", "cup"] },
+    { country: "czechia", leagues: ["first league", "fortuna liga", "chance liga"], cups: ["mol cup", "cup"] },
+    { country: "scotland", leagues: ["premiership", "scottish premiership"], cups: ["scottish cup", "league cup"] },
+    { country: "sweden", leagues: ["allsvenskan"], cups: ["svenska cupen", "cup"] },
+    { country: "slovakia", leagues: ["super liga", "nike liga", "first league"], cups: ["slovak cup", "cup"] },
+  ];
+
+  for (const entry of oneTierCountries) {
+    const mentionsCountry = name.includes(entry.country);
+    const matchesLeague = entry.leagues.some((l) => name.includes(l));
+    const matchesCup = entry.cups.some((c) => name.includes(c));
+    if (matchesLeague && (mentionsCountry || entry.leagues.length > 0)) {
+      return true;
+    }
+    if (mentionsCountry && matchesCup) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 function GreenBetLogo() {
   return (
     <div className="flex items-center gap-3">
@@ -204,9 +320,15 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
   );
   const [activeTab, setActiveTab] = useState<DetailTab>("overview");
 
+  const allowedMatches = useMemo(() => {
+    return initialMatches.filter((m) =>
+      isAllowedCompetition(m.league_name, m.league_id)
+    );
+  }, [initialMatches]);
+  
   const leagues = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const m of initialMatches) {
+    for (const m of allowedMatches) {
       if (m.league_name) {
         counts.set(m.league_name, (counts.get(m.league_name) ?? 0) + 1);
       }
@@ -218,7 +340,7 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
 
   const filteredMatches = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return initialMatches.filter((m) => {
+    return allowedMatches.filter((m) => {
       if (onlyUpcoming && !["NS", "TBD", "PST"].includes(m.status)) {
         return false;
       }
@@ -350,7 +472,7 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
                 }}
                 className="w-full rounded-xl border border-emerald-500/30 bg-[#070b12] px-3.5 py-2.5 text-sm font-medium text-white focus:border-emerald-400 focus:outline-none"
               >
-                <option value="ALL">Toate campionatele ({initialMatches.length})</option>
+                <option value="ALL">Toate campionatele ({allowedMatches.length})</option>
                 {leagues.map((lg) => (
                   <option key={lg.name} value={lg.name}>
                     {lg.name} ({lg.count})
