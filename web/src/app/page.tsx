@@ -34,9 +34,17 @@ export default async function HomePage() {
     .order("match_date", { ascending: true })
     .limit(3000);
 
-  const { data: predsData, error: predErr } = await supabase
-    .from("predictions")
-    .select("*");
+  const fixtureIds = (fixturesData ?? [])
+    .map((raw) => Number((raw as Record<string, unknown>).fixture_id))
+    .filter((id) => Number.isFinite(id) && id > 0);
+
+  const { data: predsData, error: predErr } = fixtureIds.length
+    ? await supabase
+        .from("predictions")
+        .select("*")
+        .in("fixture_id", fixtureIds)
+        .limit(2000)
+    : { data: [], error: null };
 
   if (fixErr || predErr) {
     return (
