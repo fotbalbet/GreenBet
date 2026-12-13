@@ -56,6 +56,162 @@ export interface MatchRow {
 
 type DetailTab = "overview" | "goals" | "corners" | "shots" | "cards" | "fouls" | "passers";
 
+interface CompetitionMeta {
+  country: string;
+  label?: string;
+}
+
+const ALLOWED_LEAGUES_BY_ID: Record<number, CompetitionMeta> = {
+  // Cupe Europene de Cluburi
+  2: { country: "Cupe Europene", label: "UEFA Champions League" },
+  3: { country: "Cupe Europene", label: "UEFA Europa League" },
+  848: { country: "Cupe Europene", label: "UEFA Conference League" },
+  531: { country: "Cupe Europene", label: "UEFA Super Cup" },
+
+  // Naționale (turnee, calificări, Liga Națiunilor, amicale)
+  1: { country: "Naționale", label: "World Cup" },
+  4: { country: "Naționale", label: "Euro Championship" },
+  5: { country: "Naționale", label: "UEFA Nations League" },
+  9: { country: "Naționale", label: "Copa America" },
+  10: { country: "Naționale", label: "Amicale Internaționale" },
+  32: { country: "Naționale", label: "Calificări CM - Europa" },
+  960: { country: "Naționale", label: "Calificări Euro" },
+
+  // Anglia (4 ligi + cupe)
+  39: { country: "Anglia", label: "Premier League" },
+  40: { country: "Anglia", label: "Championship" },
+  41: { country: "Anglia", label: "League One" },
+  42: { country: "Anglia", label: "League Two" },
+  45: { country: "Anglia", label: "FA Cup" },
+  48: { country: "Anglia", label: "EFL Cup (Carabao)" },
+  46: { country: "Anglia", label: "EFL Trophy" },
+  528: { country: "Anglia", label: "Community Shield" },
+
+  // Spania (2 ligi + cupe)
+  140: { country: "Spania", label: "La Liga" },
+  141: { country: "Spania", label: "Segunda División" },
+  143: { country: "Spania", label: "Copa del Rey" },
+  556: { country: "Spania", label: "Supercopa de España" },
+
+  // Italia (2 ligi + cupe)
+  135: { country: "Italia", label: "Serie A" },
+  136: { country: "Italia", label: "Serie B" },
+  137: { country: "Italia", label: "Coppa Italia" },
+  547: { country: "Italia", label: "Supercoppa Italiana" },
+
+  // Franța (2 ligi + cupe)
+  61: { country: "Franța", label: "Ligue 1" },
+  62: { country: "Franța", label: "Ligue 2" },
+  66: { country: "Franța", label: "Coupe de France" },
+  526: { country: "Franța", label: "Trophée des Champions" },
+
+  // Germania (2 ligi + cupe)
+  78: { country: "Germania", label: "Bundesliga" },
+  79: { country: "Germania", label: "2. Bundesliga" },
+  81: { country: "Germania", label: "DFB-Pokal" },
+  529: { country: "Germania", label: "DFL-Supercup" },
+
+  // România (2 ligi + cupe)
+  283: { country: "România", label: "Superliga (Liga 1)" },
+  284: { country: "România", label: "Liga 2" },
+  285: { country: "România", label: "Cupa României" },
+  551: { country: "România", label: "Supercupa României" },
+
+  // Austria (2 ligi + cupă)
+  218: { country: "Austria", label: "Bundesliga" },
+  219: { country: "Austria", label: "2. Liga" },
+  220: { country: "Austria", label: "ÖFB-Cup" },
+
+  // Belgia (2 ligi + cupe)
+  144: { country: "Belgia", label: "Jupiler Pro League" },
+  145: { country: "Belgia", label: "Challenger Pro League" },
+  147: { country: "Belgia", label: "Cupa Belgiei" },
+  519: { country: "Belgia", label: "Supercupa Belgiei" },
+
+  // Danemarca (2 ligi + cupă)
+  119: { country: "Danemarca", label: "Superliga" },
+  120: { country: "Danemarca", label: "1. Division" },
+  121: { country: "Danemarca", label: "DBU Pokalen" },
+
+  // Elveția (2 ligi + cupă)
+  207: { country: "Elveția", label: "Super League" },
+  208: { country: "Elveția", label: "Challenge League" },
+  209: { country: "Elveția", label: "Cupa Elveției" },
+
+  // Norvegia (2 ligi + cupă)
+  103: { country: "Norvegia", label: "Eliteserien" },
+  104: { country: "Norvegia", label: "OBOS-ligaen (1. Division)" },
+  105: { country: "Norvegia", label: "NM Cupen" },
+
+  // Polonia (2 ligi + cupe)
+  106: { country: "Polonia", label: "Ekstraklasa" },
+  107: { country: "Polonia", label: "I Liga" },
+  108: { country: "Polonia", label: "Cupa Poloniei" },
+  727: { country: "Polonia", label: "Supercupa Poloniei" },
+
+  // Portugalia (2 ligi + cupe)
+  94: { country: "Portugalia", label: "Primeira Liga" },
+  95: { country: "Portugalia", label: "Liga Portugal 2" },
+  96: { country: "Portugalia", label: "Taça de Portugal" },
+  97: { country: "Portugalia", label: "Taça da Liga" },
+  550: { country: "Portugalia", label: "Supertaça" },
+
+  // Turcia (2 ligi + cupe)
+  203: { country: "Turcia", label: "Süper Lig" },
+  204: { country: "Turcia", label: "1. Lig" },
+  206: { country: "Turcia", label: "Cupa Turciei" },
+  552: { country: "Turcia", label: "Supercupa Turciei" },
+
+  // Olanda (2 ligi + cupe)
+  88: { country: "Olanda", label: "Eredivisie" },
+  89: { country: "Olanda", label: "Eerste Divisie" },
+  90: { country: "Olanda", label: "KNVB Beker" },
+  543: { country: "Olanda", label: "Johan Cruijff Schaal" },
+
+  // Bulgaria (1 ligă + cupe)
+  172: { country: "Bulgaria", label: "Parva Liga" },
+  174: { country: "Bulgaria", label: "Cupa Bulgariei" },
+  656: { country: "Bulgaria", label: "Supercupa Bulgariei" },
+
+  // Cipru (1 ligă + cupe)
+  318: { country: "Cipru", label: "First Division" },
+  321: { country: "Cipru", label: "Cupa Ciprului" },
+  522: { country: "Cipru", label: "Supercupa Ciprului" },
+
+  // Croația (1 ligă + cupe)
+  210: { country: "Croația", label: "HNL" },
+  212: { country: "Croația", label: "Cupa Croației" },
+  658: { country: "Croația", label: "Supercupa Croației" },
+
+  // Grecia (1 ligă + cupă)
+  197: { country: "Grecia", label: "Super League 1" },
+  199: { country: "Grecia", label: "Cupa Greciei" },
+
+  // Cehia (1 ligă + cupă)
+  345: { country: "Cehia", label: "Chance Liga (First League)" },
+  347: { country: "Cehia", label: "MOL Cup" },
+
+  // Scoția (1 ligă + cupe)
+  179: { country: "Scoția", label: "Premiership" },
+  181: { country: "Scoția", label: "Scottish Cup" },
+  182: { country: "Scoția", label: "League Cup" },
+
+  // Suedia (1 ligă + cupă)
+  113: { country: "Suedia", label: "Allsvenskan" },
+  115: { country: "Suedia", label: "Svenska Cupen" },
+
+  // Slovacia (1 ligă + cupă)
+  332: { country: "Slovacia", label: "Niké Liga" },
+  334: { country: "Slovacia", label: "Cupa Slovaciei" },
+};
+
+function getCompetitionMeta(m: MatchRow): CompetitionMeta | null {
+  if (m.league_id !== null && ALLOWED_LEAGUES_BY_ID[m.league_id]) {
+    return ALLOWED_LEAGUES_BY_ID[m.league_id];
+  }
+  return null;
+}
+
 function toNum(v: number | string | null | undefined): number {
   if (v === null || v === undefined) return 0;
   const n = Number(v);
@@ -93,122 +249,6 @@ function probBadgeClass(pct: number): string {
   return "bg-amber-500/15 text-amber-200 border-amber-500/30";
 }
 
-function normalizeCompText(value: string): string {
-  return value
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim();
-}
-
-function isAllowedCompetition(leagueName: string, leagueId: number | null): boolean {
-  const allowedIds = new Set<number>([]);
-  if (leagueId !== null && allowedIds.has(leagueId)) {
-    return true;
-  }
-
-  const name = normalizeCompText(leagueName);
-  if (!name) return false;
-
-  const blockedKeywords = [
-    "u17", "u18", "u19", "u20", "u21", "u23",
-    "youth", "women", "feminin", "reserve", "reserves",
-    "amateur", "futsal", "beach", "esports",
-  ];
-  if (blockedKeywords.some((kw) => new RegExp(`\\b${kw}\\b`).test(name))) {
-    return false;
-  }
-
-  // Cupe europene de cluburi
-  const europeanClubCups = [
-    "uefa champions league", "champions league",
-    "uefa europa league", "europa league",
-    "uefa europa conference league", "conference league",
-  ];
-  if (europeanClubCups.some((c) => name.includes(c))) {
-    return true;
-  }
-
-  // Competiții / cupe ale naționalelor
-  const nationalTeamPatterns = [
-    "world cup", "fifa world cup", "euro", "european championship",
-    "nations league", "uefa nations league", "copa america",
-    "africa cup of nations", "afc asian cup", "gold cup",
-    "international friendly", "friendly international",
-    "world cup qualification", "euro qualification", "nations cup",
-  ];
-  if (nationalTeamPatterns.some((p) => name.includes(p))) {
-    return true;
-  }
-
-  // Anglia: primele 4 ligi + cupele interne
-  const englandAllowed = [
-    "premier league", "championship", "league one", "league two",
-    "efl league one", "efl league two", "efl championship",
-    "fa cup", "efl cup", "carabao cup", "efl trophy",
-  ];
-  if (englandAllowed.some((item) => name.includes(item))) {
-    return true;
-  }
-
-  // Țări cu primele 2 ligi + cupele lor
-  const twoTierCountries = [
-    { country: "spain", leagues: ["la liga", "segunda division", "la liga 2", "laliga", "laliga2"], cups: ["copa del rey", "super cup"] },
-    { country: "italy", leagues: ["serie a", "serie b"], cups: ["coppa italia", "supercoppa"] },
-    { country: "france", leagues: ["ligue 1", "ligue 2"], cups: ["coupe de france"] },
-    { country: "germany", leagues: ["bundesliga", "2 bundesliga"], cups: ["dfb pokal"] },
-    { country: "romania", leagues: ["liga i", "liga 1", "superliga", "liga ii", "liga 2"], cups: ["cupa romaniei"] },
-    { country: "austria", leagues: ["bundesliga", "2 liga", "erste liga"], cups: ["ofb cup", "cup"] },
-    { country: "belgium", leagues: ["pro league", "first division a", "first division b", "challenger pro league"], cups: ["belgian cup", "cup"] },
-    { country: "denmark", leagues: ["superliga", "1st division", "first division", "nordicbet liga"], cups: ["dbu pokalen", "landspokal", "cup"] },
-    { country: "switzerland", leagues: ["super league", "challenge league"], cups: ["schweizer cup", "swiss cup", "cup"] },
-    { country: "norway", leagues: ["eliteserien", "1st division", "obos ligaen"], cups: ["nm cupen", "cup"] },
-    { country: "poland", leagues: ["ekstraklasa", "i liga", "1 liga"], cups: ["puchar polski", "polish cup", "cup"] },
-    { country: "portugal", leagues: ["primeira liga", "liga portugal", "liga portugal 2", "segunda liga"], cups: ["taca de portugal", "taca da liga", "cup"] },
-    { country: "turkey", leagues: ["super lig", "1 lig", "tff 1 lig"], cups: ["turkiye kupasi", "turkish cup", "cup"] },
-    { country: "netherlands", leagues: ["eredivisie", "eerste divisie"], cups: ["knvb beker", "knvb cup", "cup"] },
-  ];
-
-  for (const entry of twoTierCountries) {
-    const mentionsCountry = name.includes(entry.country);
-    const matchesLeague = entry.leagues.some((l) => name.includes(l));
-    const matchesCup = entry.cups.some((c) => name.includes(c));
-    if ((matchesLeague || matchesCup) && (mentionsCountry || !name.includes(" "))) {
-      return true;
-    }
-    if (mentionsCountry && matchesCup) {
-      return true;
-    }
-  }
-
-  // Țări cu prima ligă + cupele lor
-  const oneTierCountries = [
-    { country: "bulgaria", leagues: ["first league", "parva liga"], cups: ["bulgarian cup", "cup"] },
-    { country: "cyprus", leagues: ["1st division", "first division", "cyprus league"], cups: ["cypriot cup", "cup"] },
-    { country: "croatia", leagues: ["hnl", "1 hnl", "football league"], cups: ["croatian cup", "cup"] },
-    { country: "greece", leagues: ["super league 1", "super league"], cups: ["greek cup", "cup"] },
-    { country: "czechia", leagues: ["first league", "fortuna liga", "chance liga"], cups: ["mol cup", "cup"] },
-    { country: "scotland", leagues: ["premiership", "scottish premiership"], cups: ["scottish cup", "league cup"] },
-    { country: "sweden", leagues: ["allsvenskan"], cups: ["svenska cupen", "cup"] },
-    { country: "slovakia", leagues: ["super liga", "nike liga", "first league"], cups: ["slovak cup", "cup"] },
-  ];
-
-  for (const entry of oneTierCountries) {
-    const mentionsCountry = name.includes(entry.country);
-    const matchesLeague = entry.leagues.some((l) => name.includes(l));
-    const matchesCup = entry.cups.some((c) => name.includes(c));
-    if (matchesLeague && (mentionsCountry || entry.leagues.length > 0)) {
-      return true;
-    }
-    if (mentionsCountry && matchesCup) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
 function GreenBetLogo() {
   return (
     <div className="flex items-center gap-3">
@@ -238,7 +278,7 @@ function GreenBetLogo() {
             Analytics
           </span>
         </div>
-        <p className="text-xs text-slate-400">Alege campionatul, selectează meciul și vezi procentele</p>
+        <p className="text-xs text-slate-400">Alege țara și competiția, selectează meciul și vezi procentele</p>
       </div>
     </div>
   );
@@ -310,8 +350,56 @@ function StatLinesGrid({
   );
 }
 
+function PassersList({
+  title,
+  players,
+}: {
+  title: string;
+  players?: PasserStat[];
+}) {
+  if (!players || players.length === 0) {
+    return (
+      <div className="rounded-xl border border-slate-800 bg-[#0d1424] p-4 text-sm text-slate-400">
+        Nu există date despre top pasatori pentru {title}.
+      </div>
+    );
+  }
+
+  return (
+    <div className="overflow-hidden rounded-xl border border-slate-800 bg-[#0d1424]">
+      <div className="border-b border-slate-800 bg-[#121c30] px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-emerald-300">
+        {title}
+      </div>
+      <div className="divide-y divide-slate-800/80">
+        {players.map((p, i) => (
+          <div
+            key={`${p.player_name}-${i}`}
+            className="flex items-center justify-between gap-3 px-4 py-3 text-sm"
+          >
+            <div>
+              <div className="font-semibold text-white">{p.player_name}</div>
+              <div className="text-xs text-slate-400">
+                Pase cheie: {toNum(p.key_passes)} • Total pase: {toNum(p.passes_total)}
+              </div>
+            </div>
+            <div className="text-right">
+              <div className="text-xs font-bold text-emerald-300">
+                {toNum(p.assists)} assisturi
+              </div>
+              <div className="text-[11px] text-slate-400">
+                {toNum(p.assists_per_90).toFixed(2)} / 90m
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export default function DashboardClient({ initialMatches }: { initialMatches: MatchRow[] }) {
   const [search, setSearch] = useState("");
+  const [selectedCountry, setSelectedCountry] = useState("ALL");
   const [selectedLeague, setSelectedLeague] = useState("ALL");
   const [onlyUpcoming, setOnlyUpcoming] = useState(true);
   const [minProb, setMinProb] = useState<number>(0);
@@ -321,34 +409,79 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
   const [activeTab, setActiveTab] = useState<DetailTab>("overview");
 
   const allowedMatches = useMemo(() => {
-    return initialMatches.filter((m) =>
-      isAllowedCompetition(m.league_name, m.league_id)
-    );
+    return initialMatches.filter((m) => getCompetitionMeta(m) !== null);
   }, [initialMatches]);
-  
-  const leagues = useMemo(() => {
+
+  const countries = useMemo(() => {
     const counts = new Map<string, number>();
     for (const m of allowedMatches) {
-      if (m.league_name) {
-        counts.set(m.league_name, (counts.get(m.league_name) ?? 0) + 1);
+      const meta = getCompetitionMeta(m);
+      if (meta) {
+        counts.set(meta.country, (counts.get(meta.country) ?? 0) + 1);
       }
     }
+    const priority = [
+      "Cupe Europene",
+      "Naționale",
+      "România",
+      "Anglia",
+      "Spania",
+      "Italia",
+      "Germania",
+      "Franța",
+    ];
     return Array.from(counts.entries())
-      .sort((a, b) => a[0].localeCompare(b[0], "ro"))
+      .sort((a, b) => {
+        const ia = priority.indexOf(a[0]);
+        const ib = priority.indexOf(b[0]);
+        if (ia !== -1 && ib !== -1) return ia - ib;
+        if (ia !== -1) return -1;
+        if (ib !== -1) return 1;
+        return a[0].localeCompare(b[0], "ro");
+      })
       .map(([name, count]) => ({ name, count }));
-  }, [initialMatches]);
+  }, [allowedMatches]);
+
+  const leagues = useMemo(() => {
+    const map = new Map<string, { key: string; label: string; count: number }>();
+    for (const m of allowedMatches) {
+      const meta = getCompetitionMeta(m);
+      if (!meta) continue;
+      if (selectedCountry !== "ALL" && meta.country !== selectedCountry) continue;
+
+      const key = m.league_id !== null ? String(m.league_id) : m.league_name;
+      const baseLabel = meta.label ?? m.league_name;
+      const label = selectedCountry === "ALL" ? `${meta.country} — ${baseLabel}` : baseLabel;
+
+      const existing = map.get(key);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        map.set(key, { key, label, count: 1 });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.label.localeCompare(b.label, "ro"));
+  }, [allowedMatches, selectedCountry]);
 
   const filteredMatches = useMemo(() => {
     const q = search.trim().toLowerCase();
     return allowedMatches.filter((m) => {
+      const meta = getCompetitionMeta(m);
+      if (!meta) return false;
+
       if (onlyUpcoming && !["NS", "TBD", "PST"].includes(m.status)) {
         return false;
       }
-      if (selectedLeague !== "ALL" && m.league_name !== selectedLeague) {
+      if (selectedCountry !== "ALL" && meta.country !== selectedCountry) {
         return false;
       }
+      if (selectedLeague !== "ALL") {
+        const key = m.league_id !== null ? String(m.league_id) : m.league_name;
+        if (key !== selectedLeague) return false;
+      }
       if (q) {
-        const hay = `${m.home_team_name} ${m.away_team_name} ${m.league_name}`.toLowerCase();
+        const hay =
+          `${m.home_team_name} ${m.away_team_name} ${m.league_name} ${meta.country}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       if (minProb > 0) {
@@ -366,7 +499,7 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
       }
       return true;
     });
-  }, [initialMatches, onlyUpcoming, selectedLeague, search, minProb]);
+  }, [allowedMatches, onlyUpcoming, selectedCountry, selectedLeague, search, minProb]);
 
   const selectedMatch = useMemo(() => {
     return (
@@ -444,7 +577,7 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="rounded-lg border border-slate-700/80 bg-slate-900/80 px-3 py-1.5 text-slate-300">
-              Încărcate: <strong className="text-white">{initialMatches.length}</strong>
+              Încărcate: <strong className="text-white">{allowedMatches.length}</strong>
             </span>
             <span className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-emerald-300">
               Filtrate: <strong>{filteredMatches.length}</strong>
@@ -452,17 +585,39 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
           </div>
         </header>
 
-        {/* Pasul 1: Alegerea campionatului + filtre */}
+        {/* Pasul 1: Alegerea țării + competiției + filtre */}
         <section className="mb-6 rounded-2xl border border-slate-800/90 bg-[#0c1220] p-4 sm:p-5">
           <div className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-400">
             <Trophy className="h-4 w-4" />
-            <span>Pasul 1 — Alege campionatul și filtrează meciurile</span>
+            <span>Pasul 1 — Alege țara și competiția, apoi filtrează meciurile</span>
           </div>
 
-          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-5">
             <div>
               <label className="mb-1.5 block text-xs font-medium text-slate-300">
-                Campionat / Ligă
+                1. Țară / Categorie
+              </label>
+              <select
+                value={selectedCountry}
+                onChange={(e) => {
+                  setSelectedCountry(e.target.value);
+                  setSelectedLeague("ALL");
+                  setActiveTab("overview");
+                }}
+                className="w-full rounded-xl border border-emerald-500/30 bg-[#070b12] px-3.5 py-2.5 text-sm font-medium text-white focus:border-emerald-400 focus:outline-none"
+              >
+                <option value="ALL">Toate țările ({allowedMatches.length})</option>
+                {countries.map((c) => (
+                  <option key={c.name} value={c.name}>
+                    {c.name} ({c.count})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                2. Competiție / Ligă
               </label>
               <select
                 value={selectedLeague}
@@ -472,10 +627,14 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
                 }}
                 className="w-full rounded-xl border border-emerald-500/30 bg-[#070b12] px-3.5 py-2.5 text-sm font-medium text-white focus:border-emerald-400 focus:outline-none"
               >
-                <option value="ALL">Toate campionatele ({allowedMatches.length})</option>
+                <option value="ALL">
+                  {selectedCountry === "ALL"
+                    ? `Toate competițiile (${allowedMatches.length})`
+                    : `Toate din ${selectedCountry}`}
+                </option>
                 {leagues.map((lg) => (
-                  <option key={lg.name} value={lg.name}>
-                    {lg.name} ({lg.count})
+                  <option key={lg.key} value={lg.key}>
+                    {lg.label} ({lg.count})
                   </option>
                 ))}
               </select>
@@ -541,6 +700,8 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
                 </div>
               ) : (
                 filteredMatches.map((m) => {
+                  const meta = getCompetitionMeta(m);
+                  const displayLeague = meta?.label ?? m.league_name;
                   const p = m.prediction;
                   const p1 = toNum(p?.prob_1);
                   const px = toNum(p?.prob_x);
@@ -564,7 +725,7 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
                     >
                       <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
                         <span className="truncate font-semibold text-emerald-300/90">
-                          {m.league_name}
+                          {meta ? `${meta.country} • ${displayLeague}` : displayLeague}
                         </span>
                         <span className="shrink-0">{formatShortDateRo(m.match_date)}</span>
                       </div>
@@ -620,7 +781,11 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
               <span className="font-semibold uppercase tracking-wider text-slate-300">
                 Pasul 3 — Procente și statistici detaliate meci
               </span>
-              {selectedMatch && <span>{selectedMatch.league_name}</span>}
+              {selectedMatch && (
+                <span>
+                  {getCompetitionMeta(selectedMatch)?.label ?? selectedMatch.league_name}
+                </span>
+              )}
             </div>
 
             {!selectedMatch ? (
@@ -636,7 +801,7 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
                     {formatDateRo(selectedMatch.match_date)}
                   </span>
                   <span className="rounded bg-emerald-500/20 px-2 py-0.5 font-semibold text-emerald-300">
-                    {selectedMatch.league_name}
+                    {getCompetitionMeta(selectedMatch)?.label ?? selectedMatch.league_name}
                   </span>
                 </div>
 
@@ -780,7 +945,7 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
                                 className="grid grid-cols-3 items-center px-4 py-3"
                               >
                                 <div className="text-xs font-medium text-slate-200 sm:text-sm">
-                                  • {row.label}
+                                  {row.label}
                                 </div>
                                 <div className="text-center font-bold text-white">
                                   {row.homeVal}
@@ -854,8 +1019,7 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
                         homeLabel={selectedMatch.home_team_name}
                         awayLabel={selectedMatch.away_team_name}
                         lines={[
-                          { key: "prob_home_over_15", label: "Gazde Peste 1.5 cartonașe" },
-                          { key: "prob_away_over_15", label: "Oaspeți Peste 1.5 cartonașe" },
+                          { key: "prob_total_over_25", label: "Meci Peste 2.5 cartonașe" },
                           { key: "prob_total_over_35", label: "Meci Peste 3.5 cartonașe" },
                           { key: "prob_total_over_45", label: "Meci Peste 4.5 cartonașe" },
                         ]}
@@ -868,8 +1032,7 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
                         homeLabel={selectedMatch.home_team_name}
                         awayLabel={selectedMatch.away_team_name}
                         lines={[
-                          { key: "prob_home_over_115", label: "Gazde Peste 11.5 faulturi" },
-                          { key: "prob_away_over_115", label: "Oaspeți Peste 11.5 faulturi" },
+                          { key: "prob_total_over_205", label: "Meci Peste 20.5 faulturi" },
                           { key: "prob_total_over_225", label: "Meci Peste 22.5 faulturi" },
                           { key: "prob_total_over_245", label: "Meci Peste 24.5 faulturi" },
                         ]}
@@ -878,51 +1041,14 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
 
                     {activeTab === "passers" && (
                       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                        {[
-                          {
-                            team: selectedMatch.home_team_name,
-                            list: pred?.top_passers_json?.home ?? [],
-                          },
-                          {
-                            team: selectedMatch.away_team_name,
-                            list: pred?.top_passers_json?.away ?? [],
-                          },
-                        ].map((side) => (
-                          <div
-                            key={side.team}
-                            className="rounded-xl border border-slate-800 bg-[#0d1424] p-4"
-                          >
-                            <h3 className="mb-3 text-sm font-bold text-white">
-                              Top Pasatori — {side.team}
-                            </h3>
-                            {side.list.length === 0 ? (
-                              <p className="text-xs text-slate-400">
-                                Nu există date jucători sincronizate încă.
-                              </p>
-                            ) : (
-                              <ul className="space-y-2">
-                                {side.list.map((pl, idx) => (
-                                  <li
-                                    key={`${pl.player_name}-${idx}`}
-                                    className="flex items-center justify-between rounded-lg border border-slate-800/80 bg-[#090e1a] px-3 py-2 text-xs"
-                                  >
-                                    <div>
-                                      <div className="font-semibold text-slate-100">
-                                        {idx + 1}. {pl.player_name}
-                                      </div>
-                                      <div className="text-slate-400">
-                                        Pase cheie: {pl.key_passes} · Pase/90m: {pl.assists_per_90}
-                                      </div>
-                                    </div>
-                                    <span className="rounded-md bg-emerald-500/20 px-2 py-1 font-bold text-emerald-300">
-                                      {pl.assists} pase dec.
-                                    </span>
-                                  </li>
-                                ))}
-                              </ul>
-                            )}
-                          </div>
-                        ))}
+                        <PassersList
+                          title={`Gazde — ${selectedMatch.home_team_name}`}
+                          players={pred?.top_passers_json?.home}
+                        />
+                        <PassersList
+                          title={`Oaspeți — ${selectedMatch.away_team_name}`}
+                          players={pred?.top_passers_json?.away}
+                        />
                       </div>
                     )}
                   </div>
