@@ -34,6 +34,8 @@ export interface H2HGoalsBlock {
   home_scores_pct?: number;
   away_scores_pct?: number;
   gg_pct?: number;
+  home_last_5?: H2HMatchItem[];
+  away_last_5?: H2HMatchItem[];
   h2h_last_5?: H2HMatchItem[];
 }
 
@@ -306,31 +308,27 @@ function GreenBetLogo() {
   );
 }
 
-function H2HLastFiveSubTeams({
-  h2hBlock,
+function TeamLastFiveColumn({
+  title,
+  matches,
 }: {
-  h2hBlock: H2HGoalsBlock | null | undefined;
+  title: string;
+  matches: H2HMatchItem[];
 }) {
-  const last5 = Array.isArray(h2hBlock?.h2h_last_5)
-    ? h2hBlock.h2h_last_5.slice(0, 5)
-    : [];
-
   return (
-    <div className="border-b border-slate-800/90 bg-[#0d1424] px-5 py-3.5">
-      <div className="mb-2 flex items-center justify-between text-xs">
-        <span className="font-bold uppercase tracking-wider text-emerald-300">
-          H2H — Ultimele 5 meciuri directe
-        </span>
-        <span className="text-slate-400">{last5.length} meciuri</span>
+    <div className="overflow-hidden rounded-xl border border-slate-800 bg-[#080d17]">
+      <div className="flex items-center justify-between border-b border-slate-800 bg-[#111a2e] px-3.5 py-2 text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+        <span className="truncate">{title}</span>
+        <span className="text-slate-400">{matches.length}/5</span>
       </div>
 
-      {last5.length === 0 ? (
-        <div className="rounded-xl border border-slate-800 bg-[#080d17] px-3.5 py-2.5 text-xs text-slate-400">
-          Nu există meciuri directe (H2H) înregistrate pentru acest duel.
+      {matches.length === 0 ? (
+        <div className="px-3.5 py-3 text-xs text-slate-400">
+          Nu există ultimele 5 meciuri înregistrate.
         </div>
       ) : (
-        <div className="divide-y divide-slate-800/80 overflow-hidden rounded-xl border border-slate-800 bg-[#080d17]">
-          {last5.map((item, idx) => {
+        <div className="divide-y divide-slate-800/80">
+          {matches.slice(0, 5).map((item, idx) => {
             const hasScore =
               item.home_goals !== null &&
               item.home_goals !== undefined &&
@@ -342,31 +340,30 @@ function H2HLastFiveSubTeams({
 
             return (
               <div
-                key={`${item.fixture_id ?? "h2h"}-${idx}`}
-                className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 text-xs"
+                key={`${item.fixture_id ?? "m"}-${idx}`}
+                className="flex items-center justify-between gap-2 px-3.5 py-2 text-xs"
               >
                 <div className="min-w-0 flex-1">
                   <div className="truncate font-semibold text-slate-100">
                     {item.home_team ?? "Gazde"}{" "}
-                    <span className="mx-1 rounded bg-slate-800 px-2 py-0.5 font-extrabold text-emerald-300">
+                    <span className="mx-1 rounded bg-slate-800 px-1.5 py-0.5 font-extrabold text-emerald-300">
                       {scoreText}
                     </span>{" "}
                     {item.away_team ?? "Oaspeți"}
                   </div>
-                  <div className="mt-0.5 text-[11px] text-slate-400">
+                  <div className="mt-0.5 text-[10px] text-slate-400">
                     {item.date ? formatShortDateRo(item.date) : "-"}
-                    {item.league_name ? ` • ${item.league_name}` : ""}
                   </div>
                 </div>
 
-                <div className="flex shrink-0 items-center gap-1.5">
+                <div className="flex shrink-0 items-center gap-1">
                   {item.gg && (
-                    <span className="rounded border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-300">
+                    <span className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
                       GG
                     </span>
                   )}
                   {item.over_25 && (
-                    <span className="rounded border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold text-sky-300">
+                    <span className="rounded border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-bold text-sky-300">
                       +2.5
                     </span>
                   )}
@@ -376,6 +373,32 @@ function H2HLastFiveSubTeams({
           })}
         </div>
       )}
+    </div>
+  );
+}
+
+function LastFivePerTeamSubTeams({
+  h2hBlock,
+  homeName,
+  awayName,
+}: {
+  h2hBlock: H2HGoalsBlock | null | undefined;
+  homeName: string;
+  awayName: string;
+}) {
+  const homeList = Array.isArray(h2hBlock?.home_last_5) ? h2hBlock.home_last_5 : [];
+  const awayList = Array.isArray(h2hBlock?.away_last_5) ? h2hBlock.away_last_5 : [];
+
+  return (
+    <div className="border-b border-slate-800/90 bg-[#0d1424] px-5 py-3.5">
+      <div className="mb-2.5 text-xs font-bold uppercase tracking-wider text-emerald-300">
+        Ultimele 5 meciuri jucate de fiecare echipă
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+        <TeamLastFiveColumn title={`Gazde — ${homeName}`} matches={homeList} />
+        <TeamLastFiveColumn title={`Oaspeți — ${awayName}`} matches={awayList} />
+      </div>
     </div>
   );
 }
@@ -883,8 +906,12 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
                   </div>
                 </div>
 
-                {/* H2H — Ultimele 5 meciuri directe imediat sub numele echipelor */}
-                <H2HLastFiveSubTeams h2hBlock={pred?.h2h_goals_json} />
+                {/* Ultimele 5 meciuri jucate de fiecare echipă, imediat sub echipe */}
+                <LastFivePerTeamSubTeams
+                  h2hBlock={pred?.h2h_goals_json}
+                  homeName={selectedMatch.home_team_name}
+                  awayName={selectedMatch.away_team_name}
+                />
 
                 {/* Pronosticuri principale + GG & Marchează */}
                 <div className="space-y-3 border-b border-slate-800/90 bg-[#0c1220] px-5 py-4">
