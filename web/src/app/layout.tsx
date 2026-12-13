@@ -1,10 +1,13 @@
 import type { Metadata } from "next";
-import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Pronosticuri Fotbal — Statistici & Probabilități",
-  description:
-    "Analiză statistică automată pentru 1X2, goluri, cornere, șuturi pe poartă, cartonașe, faulturi și top pasatori.",
+  title: "GreenBet",
+  description: "Predicții și statistici fotbal",
+  manifest: "/manifest.webmanifest",
+  icons: {
+    icon: "/icon-192.png",
+    apple: "/apple-touch-icon.png",
+  },
 };
 
 export default function RootLayout({
