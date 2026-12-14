@@ -62,6 +62,8 @@ export interface H2HGoalsBlock {
   h2h_last_5?: H2HMatchItem[];
 }
 
+export type RealOddsMap = Record<string, number | string | null | undefined>;
+
 export interface PredictionData {
   fixture_id: number;
   prob_1: number | string | null;
@@ -81,6 +83,9 @@ export interface PredictionData {
     away?: PasserStat[];
   } | null;
   h2h_goals_json?: H2HGoalsBlock | null;
+  real_odds_json?: RealOddsMap | null;
+  bookmaker_name?: string | null;
+  odds_updated_at?: string | null;
   updated_at?: string;
 }
 
@@ -113,7 +118,9 @@ interface RankedPick {
   matchDate: string;
   marketLabel: string;
   prob: number;
-  estimatedOdd: number;
+  odd: number;
+  isRealOdd: boolean;
+  bookmakerName: string | null;
   targetTab: DetailTab;
 }
 
@@ -261,7 +268,7 @@ const ALLOWED_LEAGUES_BY_ID: Record<number, CompetitionMeta> = {
   113: { country: "Suedia", label: "Allsvenskan" },
   115: { country: "Suedia", label: "Svenska Cupen" },
 
-  // Slovacia (1 ligă + cupă)
+  // Slovacia (1 ligă + cupe)
   332: { country: "Slovacia", label: "Niké Liga" },
   334: { country: "Slovacia", label: "Cupa Slovaciei" },
 };
@@ -326,6 +333,21 @@ function estimateOddFromProb(probPct: number): number {
   const clamped = Math.max(4, Math.min(95, probPct));
   const raw = 100 / clamped;
   return Number(Math.max(1.05, Math.min(25, raw)).toFixed(2));
+}
+
+function resolveMarketOdd(
+  realOdds: RealOddsMap | null | undefined,
+  oddsKey: string | undefined,
+  probPct: number
+): { odd: number; isRealOdd: boolean } {
+  if (realOdds && oddsKey) {
+    const raw = realOdds[oddsKey];
+    const parsed = typeof raw === "string" ? Number(raw.replace(",", ".").trim()) : Number(raw);
+    if (Number.isFinite(parsed) && parsed > 1.0) {
+      return { odd: Number(parsed.toFixed(2)), isRealOdd: true };
+    }
+  }
+  return { odd: estimateOddFromProb(probPct), isRealOdd: false };
 }
 
 function probBadgeClass(pct: number): string {
@@ -589,15 +611,18 @@ function buildRankedPicksForMatches(matches: MatchRow[]): RankedPick[] {
     const meta = getCompetitionMeta(m);
     const leagueLabel = meta ? `${meta.country} • ${meta.label ?? m.league_name}` : m.league_name;
     const matchLabel = `${m.home_team_name} vs ${m.away_team_name}`;
+    const bookmakerName = p.bookmaker_name ? String(p.bookmaker_name).trim() : null;
 
     const pushMarket = (
       suffix: string,
       marketLabel: string,
       rawVal: number | string | null | undefined,
-      targetTab: DetailTab
+      targetTab: DetailTab,
+      oddsKey?: string
     ) => {
       const val = toNum(rawVal);
       if (val > 0 && val <= 100) {
+        const resolved = resolveMarketOdd(p.real_odds_json, oddsKey, val);
         candidates.push({
           id: `${m.fixture_id}-${suffix}`,
           fixtureId: m.fixture_id,
@@ -606,20 +631,22 @@ function buildRankedPicksForMatches(matches: MatchRow[]): RankedPick[] {
           matchDate: m.match_date,
           marketLabel,
           prob: val,
-          estimatedOdd: estimateOddFromProb(val),
+          odd: resolved.odd,
+          isRealOdd: resolved.isRealOdd,
+          bookmakerName: resolved.isRealOdd ? bookmakerName : null,
           targetTab,
         });
       }
     };
 
-    pushMarket("1", "1 (Victorie Gazde)", p.prob_1, "overview");
-    pushMarket("X", "X (Egal)", p.prob_x, "overview");
-    pushMarket("2", "2 (Victorie Oaspeți)", p.prob_2, "overview");
-    pushMarket("o15", "Peste 1.5 Goluri", p.prob_over_15, "overview");
-    pushMarket("o25", "Peste 2.5 Goluri", p.prob_over_25, "overview");
-    pushMarket("o35", "Peste 3.5 Goluri", p.prob_over_35, "overview");
+    pushMarket("1", "1 (Victorie Gazde)", p.prob_1, "overview", "1");
+    pushMarket("X", "X (Egal)", p.prob_x, "overview", "X");
+    pushMarket("2", "2 (Victorie Oaspeți)", p.prob_2, "overview", "2");
+    pushMarket("o15", "Peste 1.5 Goluri", p.prob_over_15, "overview", "over_15");
+    pushMarket("o25", "Peste 2.5 Goluri", p.prob_over_25, "overview", "over_25");
+    pushMarket("o35", "Peste 3.5 Goluri", p.prob_over_35, "overview", "over_35");
 
-    pushMarket("gg", "GG (Ambele marchează)", p.h2h_goals_json?.gg_pct, "goals");
+    pushMarket("gg", "GG (Ambele marchează)", p.h2h_goals_json?.gg_pct, "goals", "gg");
     pushMarket(
       "hscore",
       `${m.home_team_name} marchează`,
@@ -632,8 +659,8 @@ function buildRankedPicksForMatches(matches: MatchRow[]): RankedPick[] {
       p.h2h_goals_json?.away_scores_pct,
       "goals"
     );
-    pushMarket("g1h", "Gol în Prima Repriză (1H)", p.halves_goals_json?.prob_goal_1h, "goals");
-    pushMarket("g2h", "Gol în A Doua Repriză (2H)", p.halves_goals_json?.prob_goal_2h, "goals");
+    pushMarket("g1h", "Gol în Prima Repriză (1H)", p.halves_goals_json?.prob_goal_1h, "goals", "goal_1h");
+    pushMarket("g2h", "Gol în A Doua Repriză (2H)", p.halves_goals_json?.prob_goal_2h, "goals", "goal_2h");
 
     pushMarket("c85", "Total peste 8.5 cornere", p.corners_json?.prob_total_over_85, "corners");
     pushMarket("c95", "Total peste 9.5 cornere", p.corners_json?.prob_total_over_95, "corners");
@@ -696,12 +723,11 @@ function generateTicketPicks(
   manualOddValue: number,
   fixedMatchCount: number,
   shuffleSeed: number
-): { picks: RankedPick[]; totalOdd: number; reachedGoal: boolean } {
+): { picks: RankedPick[]; totalOdd: number; realOddsCount: number; reachedGoal: boolean } {
   if (dayPicks.length === 0) {
-    return { picks: [], totalOdd: 0, reachedGoal: false };
+    return { picks: [], totalOdd: 0, realOddsCount: 0, reachedGoal: false };
   }
 
-  // Păstrăm ordinea celor mai mari procente, cu o ușoară variație la regenerare doar între selecții apropiate
   const ordered = [...dayPicks];
   if (shuffleSeed > 0) {
     const windowSize = Math.min(4, ordered.length);
@@ -719,9 +745,10 @@ function generateTicketPicks(
     const count = Math.max(1, Math.min(20, Math.floor(fixedMatchCount) || 1, ordered.length));
     const chosen = ordered.slice(0, count);
     const totalOdd = Number(
-      chosen.reduce((acc, item) => acc * item.estimatedOdd, 1).toFixed(2)
+      chosen.reduce((acc, item) => acc * item.odd, 1).toFixed(2)
     );
-    return { picks: chosen, totalOdd, reachedGoal: chosen.length === count };
+    const realOddsCount = chosen.filter((item) => item.isRealOdd).length;
+    return { picks: chosen, totalOdd, realOddsCount, reachedGoal: chosen.length === count };
   }
 
   const desiredOdd =
@@ -736,15 +763,18 @@ function generateTicketPicks(
   for (const item of ordered) {
     if (chosen.length >= maxLegs) break;
     chosen.push(item);
-    runningOdd *= item.estimatedOdd;
+    runningOdd *= item.odd;
     if (runningOdd >= desiredOdd) {
       break;
     }
   }
 
+  const realOddsCount = chosen.filter((item) => item.isRealOdd).length;
+
   return {
     picks: chosen,
     totalOdd: Number(runningOdd.toFixed(2)),
+    realOddsCount,
     reachedGoal: runningOdd >= desiredOdd,
   };
 }
@@ -1902,8 +1932,8 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
 
               <div className="rounded-xl border border-slate-800 bg-[#080d17] p-3.5 text-xs text-slate-400">
                 Selecția folosește cele mai mari procente din ziua aleasă ({ticketDayRankedPicks.length}{" "}
-                meciuri cu pronosticuri), câte un pronostic pe meci, cu cotă estimată din
-                probabilitate (`100 / %`).
+                meciuri cu pronosticuri), câte un pronostic pe meci, cu cotă reală din baza de
+                date unde există și fallback pe cotă estimată (`100 / %`) unde lipsește.
               </div>
             </section>
 
@@ -1911,8 +1941,13 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
             <section className="rounded-2xl border border-slate-800 bg-[#0c1220] p-5 lg:col-span-7">
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
                 <div>
-                  <div className="text-xs font-bold uppercase tracking-wider text-emerald-400">
-                    Bilet Generat ({formatDayLabelRo(ticketDayKey)})
+                  <div className="flex flex-wrap items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-400">
+                    <span>Bilet Generat ({formatDayLabelRo(ticketDayKey)})</span>
+                    {generatedTicket.picks.length > 0 && (
+                      <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] text-emerald-300">
+                        {generatedTicket.realOddsCount}/{generatedTicket.picks.length} cote reale
+                      </span>
+                    )}
                   </div>
                   <h2 className="mt-1 text-xl font-extrabold text-white">
                     {generatedTicket.picks.length} selecții pe bilet
@@ -1922,7 +1957,7 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
                 <div className="flex items-center gap-3">
                   <div className="rounded-xl border border-emerald-500/35 bg-emerald-950/50 px-3.5 py-2 text-right">
                     <div className="text-[10px] uppercase tracking-wider text-emerald-300/80">
-                      Cotă totală est.
+                      Cotă totală
                     </div>
                     <div className="text-lg font-extrabold text-emerald-300">
                       {generatedTicket.totalOdd > 0 ? generatedTicket.totalOdd.toFixed(2) : "-"}
@@ -1961,8 +1996,17 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
                         <div className="mt-1 truncate text-sm font-bold text-white">
                           {pick.matchLabel}
                         </div>
-                        <div className="mt-0.5 text-xs font-semibold text-sky-300">
-                          {pick.marketLabel}
+                        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs font-semibold text-sky-300">
+                          <span>{pick.marketLabel}</span>
+                          {pick.isRealOdd ? (
+                            <span className="rounded border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                              Real{pick.bookmakerName ? ` • ${pick.bookmakerName}` : ""}
+                            </span>
+                          ) : (
+                            <span className="rounded border border-slate-700 bg-slate-800/80 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
+                              Est.
+                            </span>
+                          )}
                         </div>
                       </div>
 
@@ -1975,7 +2019,7 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
                           {pick.prob.toFixed(1)}%
                         </span>
                         <span className="rounded-lg border border-slate-700 bg-[#0c1220] px-2.5 py-1 text-xs font-extrabold text-white">
-                          @{pick.estimatedOdd.toFixed(2)}
+                          @{pick.odd.toFixed(2)}
                         </span>
                       </div>
                     </button>
