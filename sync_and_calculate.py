@@ -1,5 +1,6 @@
 import math
 import os
+import sys
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -18,11 +19,16 @@ SKIP_API_SYNC = os.environ.get("SKIP_API_SYNC", "false").strip().lower() in {
     "true",
     "yes",
 }
+ONLY_ODDS = (
+    "--only-odds" in sys.argv
+    or os.environ.get("ONLY_ODDS", "false").strip().lower() in {"1", "true", "yes"}
+)
 
 # Buget de siguranță per rulare de workflow (pentru a proteja limita de 7500/zi)
 MAX_API_CALLS_PER_RUN = int(os.environ.get("MAX_API_CALLS_PER_RUN", "2500"))
-MAX_ODDS_CALLS_PER_RUN = int(os.environ.get("MAX_ODDS_CALLS_PER_RUN", "400"))
+MAX_ODDS_CALLS_PER_RUN = int(os.environ.get("MAX_ODDS_CALLS_PER_RUN", "200"))
 MAX_RUN_SECONDS = int(os.environ.get("MAX_RUN_SECONDS", "420"))
+MAX_ODDS_RUN_SECONDS = int(os.environ.get("MAX_ODDS_RUN_SECONDS", "300"))
 HISTORY_MATCHES_LIMIT = 10
 REFRESH_HOURS = int(os.environ.get("REFRESH_HOURS", "12"))
 ODDS_REFRESH_HOURS = int(os.environ.get("ODDS_REFRESH_HOURS", "12"))
@@ -93,6 +99,7 @@ api_calls_used = 0
 odds_calls_used = 0
 api_daily_limit_reached = False
 run_start_ts = time.monotonic()
+odds_phase_start_ts: float | None = None
 
 
 def elapsed_seconds() -> int:
@@ -101,6 +108,12 @@ def elapsed_seconds() -> int:
 
 def time_budget_exceeded() -> bool:
     return (time.monotonic() - run_start_ts) >= MAX_RUN_SECONDS
+
+
+def odds_time_budget_exceeded() -> bool:
+    if odds_phase_start_ts is None:
+        return False
+    return (time.monotonic() - odds_phase_start_ts) >= MAX_ODDS_RUN_SECONDS
 
 
 def can_call_api() -> bool:
@@ -114,8 +127,11 @@ def can_call_api() -> bool:
 
 def can_call_odds_api() -> bool:
     return (
-        can_call_api()
+        not SKIP_API_SYNC
+        and not api_daily_limit_reached
+        and api_calls_used < MAX_API_CALLS_PER_RUN
         and odds_calls_used < MAX_ODDS_CALLS_PER_RUN
+        and not odds_time_budget_exceeded()
     )
 
 
@@ -150,10 +166,13 @@ def api_get(endpoint: str, params: dict | None = None, is_odds: bool = False) ->
         return {"response": [], "errors": {"skipped": "API sync disabled or daily limit reached"}}
     if not API_FOOTBALL_KEY:
         raise RuntimeError("Lipsește API_FOOTBALL_KEY din secrets.")
-    if api_calls_used >= MAX_API_CALLS_PER_RUN or time_budget_exceeded():
-        return {"response": [], "errors": {"budget": "Budget or time limit reached"}}
-    if is_odds and odds_calls_used >= MAX_ODDS_CALLS_PER_RUN:
-        return {"response": [], "errors": {"odds_budget": "Odds call budget reached"}}
+    if api_calls_used >= MAX_API_CALLS_PER_RUN:
+        return {"response": [], "errors": {"budget": "Total API call budget reached"}}
+    if is_odds:
+        if odds_calls_used >= MAX_ODDS_CALLS_PER_RUN or odds_time_budget_exceeded():
+            return {"response": [], "errors": {"odds_budget": "Odds call or time budget reached"}}
+    elif time_budget_exceeded():
+        return {"response": [], "errors": {"budget": "Time limit reached"}}
 
     url = f"{BASE_URL}{endpoint}"
     api_calls_used += 1
@@ -540,7 +559,6 @@ def fetch_real_odds_for_fixture(fixture_id: int) -> tuple[str | None, dict[str, 
     if not bookmakers:
         return None, None
 
-    # Sortăm casele de pariuri punând primele cele din PREFERRED_BOOKMAKERS
     def bk_rank(bk: dict) -> tuple[int, int]:
         name = str(bk.get("name") or "").strip().lower()
         for idx, pref in enumerate(PREFERRED_BOOKMAKERS):
@@ -575,6 +593,9 @@ def needs_odds_refresh(pred_row: dict, now_utc: datetime) -> bool:
 def sync_odds_for_existing_predictions(
     supabase: Client, upcoming_matches: list[dict], now_utc: datetime
 ):
+    global odds_phase_start_ts
+    odds_phase_start_ts = time.monotonic()
+
     if not can_call_odds_api() or not upcoming_matches:
         return
 
@@ -612,7 +633,7 @@ def sync_odds_for_existing_predictions(
         return
 
     print(
-        f"Preluare cote reale (/odds) pentru {len(targets)} meciuri cu pronosticuri existente (max {MAX_ODDS_CALLS_PER_RUN} apeluri)...",
+        f"Preluare cote reale (/odds) pentru {len(targets)} meciuri cu pronosticuri existente (max {MAX_ODDS_CALLS_PER_RUN} apeluri, max {MAX_ODDS_RUN_SECONDS}s)...",
         flush=True,
     )
 
@@ -1059,7 +1080,7 @@ def flush_predictions_batch(supabase: Client, batch: list[dict]) -> int:
 
 def main():
     print(
-        f"=== START sync_and_calculate | DAYS_AHEAD={DAYS_AHEAD} | MAX_RUN_SECONDS={MAX_RUN_SECONDS}s ===",
+        f"=== START sync_and_calculate | ONLY_ODDS={ONLY_ODDS} | DAYS_AHEAD={DAYS_AHEAD} | MAX_RUN_SECONDS={MAX_RUN_SECONDS}s ===",
         flush=True,
     )
     if not SUPABASE_URL or not SUPABASE_KEY:
@@ -1067,7 +1088,8 @@ def main():
 
     supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
-    sync_upcoming_fixtures(supabase)
+    if not ONLY_ODDS:
+        sync_upcoming_fixtures(supabase)
 
     now_utc = datetime.now(timezone.utc)
     start_of_today_iso = datetime(
@@ -1092,90 +1114,92 @@ def main():
         if m.get("league_id") is not None and int(m["league_id"]) in ALLOWED_LEAGUE_IDS
     ]
 
-    fixture_ids = [int(m["fixture_id"]) for m in upcoming_matches if m.get("fixture_id") is not None]
-    pred_map = load_predictions_map(supabase, fixture_ids)
-
-    prioritized: list[tuple[int, int, dict]] = []
-    missing_count = 0
-    stale_count = 0
-    recent_count = 0
-
-    for original_idx, fix in enumerate(upcoming_matches):
-        fid = fix.get("fixture_id")
-        rank, _ = classify_prediction_state(
-            pred_map.get(int(fid)) if fid is not None else None,
-            now_utc,
-        )
-        if rank == 0:
-            missing_count += 1
-        elif rank == 1:
-            stale_count += 1
-        else:
-            recent_count += 1
-        prioritized.append((rank, original_idx, fix))
-
-    prioritized.sort(key=lambda item: (item[0], item[1]))
-
-    print(
-        f"Meciuri viitoare găsite: {len(upcoming_matches)} | fără predicție / metrici noi: {missing_count} | expirate (>{REFRESH_HOURS}h): {stale_count} | recente: {recent_count}",
-        flush=True,
-    )
-
-    synced_teams_passers: set[tuple[int, int | None]] = set()
-    predictions_to_save: list[dict] = []
     total_saved = 0
     processed_count = 0
 
-    for rank, _, fix in prioritized:
-        if api_calls_used >= MAX_API_CALLS_PER_RUN:
-            print("S-a atins bugetul maxim de cereri API pentru această rulare.", flush=True)
-            break
-        if time_budget_exceeded():
-            print(
-                f"S-a atins limita de timp per rulare ({MAX_RUN_SECONDS}s). Salvăm ce s-a calculat.",
-                flush=True,
+    if not ONLY_ODDS:
+        fixture_ids = [int(m["fixture_id"]) for m in upcoming_matches if m.get("fixture_id") is not None]
+        pred_map = load_predictions_map(supabase, fixture_ids)
+
+        prioritized: list[tuple[int, int, dict]] = []
+        missing_count = 0
+        stale_count = 0
+        recent_count = 0
+
+        for original_idx, fix in enumerate(upcoming_matches):
+            fid = fix.get("fixture_id")
+            rank, _ = classify_prediction_state(
+                pred_map.get(int(fid)) if fid is not None else None,
+                now_utc,
             )
-            break
+            if rank == 0:
+                missing_count += 1
+            elif rank == 1:
+                stale_count += 1
+            else:
+                recent_count += 1
+            prioritized.append((rank, original_idx, fix))
 
-        if rank == 2 and (missing_count > 0 or stale_count > 0):
-            continue
+        prioritized.sort(key=lambda item: (item[0], item[1]))
 
-        fid = fix.get("fixture_id")
-        home_id = fix.get("home_team_id")
-        away_id = fix.get("away_team_id")
-        season = fix.get("season")
-        league_id = fix.get("league_id")
+        print(
+            f"Meciuri viitoare găsite: {len(upcoming_matches)} | fără predicție / metrici noi: {missing_count} | expirate (>{REFRESH_HOURS}h): {stale_count} | recente: {recent_count}",
+            flush=True,
+        )
 
-        if can_call_api():
-            print(
-                f"[{processed_count + 1}] Sincronizare + calcul {fix.get('home_team_name')} vs {fix.get('away_team_name')} (id={fid}, API={api_calls_used}, t={elapsed_seconds()}s)",
-                flush=True,
-            )
-            if home_id:
-                ensure_team_history(supabase, home_id, season, league_id)
-            if away_id and can_call_api():
-                ensure_team_history(supabase, away_id, season, league_id)
+        synced_teams_passers: set[tuple[int, int | None]] = set()
+        predictions_to_save: list[dict] = []
 
-            for tid in (home_id, away_id):
-                if not can_call_api():
-                    break
-                if tid and (tid, season) not in synced_teams_passers:
-                    sync_team_passers(supabase, tid, season, league_id)
-                    synced_teams_passers.add((tid, season))
+        for rank, _, fix in prioritized:
+            if api_calls_used >= MAX_API_CALLS_PER_RUN:
+                print("S-a atins bugetul maxim de cereri API pentru această rulare.", flush=True)
+                break
+            if time_budget_exceeded():
+                print(
+                    f"S-a atins limita de timp per rulare ({MAX_RUN_SECONDS}s). Salvăm ce s-a calculat și trecem la cote reale.",
+                    flush=True,
+                )
+                break
 
-        home_stats = get_team_stats_series(supabase, home_id) if home_id else []
-        away_stats = get_team_stats_series(supabase, away_id) if away_id else []
+            if rank == 2 and (missing_count > 0 or stale_count > 0):
+                continue
 
-        pred = compute_match_prediction(supabase, fix, home_stats, away_stats)
-        predictions_to_save.append(pred)
-        processed_count += 1
+            fid = fix.get("fixture_id")
+            home_id = fix.get("home_team_id")
+            away_id = fix.get("away_team_id")
+            season = fix.get("season")
+            league_id = fix.get("league_id")
 
-        if len(predictions_to_save) >= 25:
+            if can_call_api():
+                print(
+                    f"[{processed_count + 1}] Sincronizare + calcul {fix.get('home_team_name')} vs {fix.get('away_team_name')} (id={fid}, API={api_calls_used}, t={elapsed_seconds()}s)",
+                    flush=True,
+                )
+                if home_id:
+                    ensure_team_history(supabase, home_id, season, league_id)
+                if away_id and can_call_api():
+                    ensure_team_history(supabase, away_id, season, league_id)
+
+                for tid in (home_id, away_id):
+                    if not can_call_api():
+                        break
+                    if tid and (tid, season) not in synced_teams_passers:
+                        sync_team_passers(supabase, tid, season, league_id)
+                        synced_teams_passers.add((tid, season))
+
+            home_stats = get_team_stats_series(supabase, home_id) if home_id else []
+            away_stats = get_team_stats_series(supabase, away_id) if away_id else []
+
+            pred = compute_match_prediction(supabase, fix, home_stats, away_stats)
+            predictions_to_save.append(pred)
+            processed_count += 1
+
+            if len(predictions_to_save) >= 25:
+                total_saved += flush_predictions_batch(supabase, predictions_to_save)
+                print(f"Progres: {total_saved} predicții salvate în Supabase până acum.", flush=True)
+
+        if predictions_to_save:
             total_saved += flush_predictions_batch(supabase, predictions_to_save)
-            print(f"Progres: {total_saved} predicții salvate în Supabase până acum.", flush=True)
-
-    if predictions_to_save:
-        total_saved += flush_predictions_batch(supabase, predictions_to_save)
 
     # Pas dedicat: preia cote reale (/odds) pentru pronosticurile existente care nu au sau au cote expirate
     sync_odds_for_existing_predictions(supabase, upcoming_matches, now_utc)
