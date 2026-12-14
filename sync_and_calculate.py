@@ -12,7 +12,7 @@ API_FOOTBALL_KEY = os.environ.get("API_FOOTBALL_KEY", "").strip()
 API_FOOTBALL_MODE = os.environ.get("API_FOOTBALL_MODE", "direct").strip().lower()
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip()
 SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "").strip()
-DAYS_AHEAD = int(os.environ.get("DAYS_AHEAD", "1"))
+DAYS_AHEAD = int(os.environ.get("DAYS_AHEAD", "6"))
 SKIP_API_SYNC = os.environ.get("SKIP_API_SYNC", "false").strip().lower() in {
     "1",
     "true",
