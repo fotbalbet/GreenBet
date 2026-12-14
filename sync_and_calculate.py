@@ -21,7 +21,7 @@ SKIP_API_SYNC = os.environ.get("SKIP_API_SYNC", "false").strip().lower() in {
 
 # Buget de siguranță per rulare de workflow (pentru a proteja limita de 7500/zi)
 MAX_API_CALLS_PER_RUN = int(os.environ.get("MAX_API_CALLS_PER_RUN", "2500"))
-MAX_RUN_SECONDS = int(os.environ.get("MAX_RUN_SECONDS", "240"))
+MAX_RUN_SECONDS = int(os.environ.get("MAX_RUN_SECONDS", "420"))
 HISTORY_MATCHES_LIMIT = 10
 REFRESH_HOURS = int(os.environ.get("REFRESH_HOURS", "12"))
 FINISHED_STATUSES = {"FT", "AET", "PEN"}
