@@ -192,6 +192,7 @@ def sync_upcoming_fixtures(supabase: Client):
             league = item.get("league", {})
             teams = item.get("teams", {})
             goals = item.get("goals", {})
+            halftime = item.get("score", {}).get("halftime", {})
             fixture_id = fix.get("id")
             league_id = league.get("id")
             if not fixture_id:
@@ -213,6 +214,8 @@ def sync_upcoming_fixtures(supabase: Client):
                 "away_team_name": teams.get("away", {}).get("name"),
                 "home_goals": goals.get("home"),
                 "away_goals": goals.get("away"),
+                "goals_ht_home": halftime.get("home"),
+                "goals_ht_away": halftime.get("away"),
             })
 
         if rows:
@@ -268,6 +271,7 @@ def fetch_and_store_fixture_stats(
             "goals_for": gf,
             "goals_against": ga,
             "shots_on_goal": parse_stat_int(statistics, "Shots on Goal"),
+            "total_shots": parse_stat_int(statistics, "Total Shots"),
             "corners": parse_stat_int(statistics, "Corner Kicks"),
             "fouls": parse_stat_int(statistics, "Fouls"),
             "yellow_cards": yellow,
@@ -310,6 +314,7 @@ def ensure_team_history(
 
         teams = item.get("teams", {})
         goals = item.get("goals", {})
+        halftime = item.get("score", {}).get("halftime", {})
         league = item.get("league", {})
 
         fixture_upserts.append({
@@ -326,6 +331,8 @@ def ensure_team_history(
             "away_team_name": teams.get("away", {}).get("name"),
             "home_goals": goals.get("home"),
             "away_goals": goals.get("away"),
+            "goals_ht_home": halftime.get("home"),
+            "goals_ht_away": halftime.get("away"),
         })
 
         if status in FINISHED_STATUSES:
@@ -347,13 +354,15 @@ def ensure_team_history(
             break
         existing = (
             supabase.table("team_match_stats")
-            .select("id")
+            .select("id, total_shots")
             .eq("fixture_id", fid)
             .eq("team_id", team_id)
             .limit(1)
             .execute()
         )
-        if not existing.data:
+        rows_exist = existing.data or []
+        needs_fetch = (not rows_exist) or (rows_exist[0].get("total_shots") is None)
+        if needs_fetch:
             fetch_and_store_fixture_stats(supabase, fid, h_id, a_id, h_g, a_g)
 
 
@@ -434,6 +443,11 @@ def poisson_over_prob(expected_total: float, line: float) -> float:
     return round(max(0.0, min(100.0, prob * 100.0)), 2)
 
 
+def poisson_at_least_one_pct(expected_total: float) -> float:
+    prob = 1.0 - math.exp(-max(0.0, float(expected_total)))
+    return round(max(0.0, min(100.0, prob * 100.0)), 2)
+
+
 def get_team_stats_series(supabase: Client, team_id: int) -> list[dict]:
     res = (
         supabase.table("team_match_stats")
@@ -492,7 +506,7 @@ def get_team_last_5_matches(
         .select(
             "fixture_id, match_date, league_name, status, "
             "home_team_id, home_team_name, away_team_id, away_team_name, "
-            "home_goals, away_goals"
+            "home_goals, away_goals, goals_ht_home, goals_ht_away"
         )
         .or_(f"home_team_id.eq.{int(team_id)},away_team_id.eq.{int(team_id)}")
         .in_("status", list(FINISHED_STATUSES))
@@ -507,13 +521,26 @@ def get_team_last_5_matches(
     for fix in rows[:5]:
         hg = fix.get("home_goals")
         ag = fix.get("away_goals")
+        ht_h = fix.get("goals_ht_home")
+        ht_a = fix.get("goals_ht_away")
+
         has_goals = hg is not None and ag is not None
         hg_int = int(hg) if has_goals else None
         ag_int = int(ag) if has_goals else None
+        ht_h_int = int(ht_h) if ht_h is not None else None
+        ht_a_int = int(ht_a) if ht_a is not None else None
 
         is_home = fix.get("home_team_id") == team_id
         team_gf = (hg_int if is_home else ag_int) if has_goals else None
         team_ga = (ag_int if is_home else hg_int) if has_goals else None
+
+        has_ht = ht_h_int is not None and ht_a_int is not None
+        goals_1h_total = (ht_h_int + ht_a_int) if has_ht else None
+        goals_2h_total = (
+            max(0, (hg_int + ag_int) - (ht_h_int + ht_a_int))
+            if (has_goals and has_ht)
+            else None
+        )
 
         scored = bool(has_goals and team_gf is not None and team_gf > 0)
         is_gg = bool(
@@ -538,6 +565,10 @@ def get_team_last_5_matches(
             "away_team": fix.get("away_team_name"),
             "home_goals": hg_int,
             "away_goals": ag_int,
+            "goals_ht_home": ht_h_int,
+            "goals_ht_away": ht_a_int,
+            "goals_1h_total": goals_1h_total,
+            "goals_2h_total": goals_2h_total,
             "team_scored": scored,
             "team_ga": team_ga,
             "gg": is_gg,
@@ -567,6 +598,70 @@ def calc_last5_scoring_stats(home_last5: list[dict], away_last5: list[dict]) -> 
         "home_scores_pct": home_scores_pct,
         "away_scores_pct": away_scores_pct,
         "gg_pct": gg_pct,
+    }
+
+
+def compute_halves_goals_prediction(
+    home_last_5: list[dict],
+    away_last_5: list[dict],
+    lambda_home_ft: float,
+    lambda_away_ft: float,
+) -> dict:
+    """
+    Calculează media de goluri în 1H și 2H pe baza scorurilor HT și FT din ultimele meciuri,
+    cu fallback pe distribuția standard (0.45 / 0.55) când lipsesc datele de pauză.
+    """
+    def team_half_means(matches: list[dict], fallback_ft: float) -> tuple[float, float, bool]:
+        vals_1h: list[float] = []
+        vals_2h: list[float] = []
+        for m in matches:
+            g1 = m.get("goals_1h_total")
+            g2 = m.get("goals_2h_total")
+            if g1 is not None and g2 is not None:
+                vals_1h.append(float(g1))
+                vals_2h.append(float(g2))
+        if vals_1h and vals_2h:
+            return weighted_avg(vals_1h), weighted_avg(vals_2h), True
+        base = max(0.0, float(fallback_ft))
+        return base * 0.45, base * 0.55, False
+
+    h_1h, h_2h, h_has_ht = team_half_means(home_last_5, lambda_home_ft)
+    a_1h, a_2h, a_has_ht = team_half_means(away_last_5, lambda_away_ft)
+
+    exp_1h = round((h_1h + a_1h) / 2.0, 2)
+    exp_2h = round((h_2h + a_2h) / 2.0, 2)
+
+    return {
+        "expected_1h": exp_1h,
+        "expected_2h": exp_2h,
+        "prob_goal_1h": poisson_at_least_one_pct(exp_1h),
+        "prob_goal_2h": poisson_at_least_one_pct(exp_2h),
+        "home_avg_1h": round(h_1h, 2),
+        "home_avg_2h": round(h_2h, 2),
+        "away_avg_1h": round(a_1h, 2),
+        "away_avg_2h": round(a_2h, 2),
+        "used_ht_data": bool(h_has_ht or a_has_ht),
+    }
+
+
+def compute_total_shots_prediction(home_stats: list[dict], away_stats: list[dict]) -> dict:
+    h_shots_vals = [float(r.get("total_shots", 0)) for r in home_stats if r.get("total_shots") is not None]
+    a_shots_vals = [float(r.get("total_shots", 0)) for r in away_stats if r.get("total_shots") is not None]
+
+    h_shots = weighted_avg(h_shots_vals) if h_shots_vals else 11.5
+    a_shots = weighted_avg(a_shots_vals) if a_shots_vals else 10.5
+
+    exp_shots_home = round(h_shots * 1.03, 2)
+    exp_shots_away = round(a_shots * 0.97, 2)
+    exp_shots_total = round(exp_shots_home + exp_shots_away, 2)
+
+    return {
+        "expected_home": exp_shots_home,
+        "expected_away": exp_shots_away,
+        "expected_total": exp_shots_total,
+        "prob_total_over_205": poisson_over_prob(exp_shots_total, 20.5),
+        "prob_total_over_225": poisson_over_prob(exp_shots_total, 22.5),
+        "prob_total_over_245": poisson_over_prob(exp_shots_total, 24.5),
     }
 
 
@@ -653,6 +748,10 @@ def compute_match_prediction(
         "prob_over_15": poisson_over_prob(exp_goals_total, 1.5),
         "prob_over_25": poisson_over_prob(exp_goals_total, 2.5),
         "prob_over_35": poisson_over_prob(exp_goals_total, 3.5),
+        "halves_goals_json": compute_halves_goals_prediction(
+            home_last_5, away_last_5, lambda_home, lambda_away
+        ),
+        "total_shots_json": compute_total_shots_prediction(home_stats, away_stats),
         "corners_json": {
             "expected_home": exp_corners_home,
             "expected_away": exp_corners_away,
@@ -712,7 +811,10 @@ def load_predictions_map(supabase: Client, fixture_ids: list[int]) -> dict[int, 
         chunk = fixture_ids[i : i + chunk_size]
         res = (
             supabase.table("predictions")
-            .select("fixture_id, updated_at, prob_1, prob_x, prob_2, h2h_goals_json")
+            .select(
+                "fixture_id, updated_at, prob_1, prob_x, prob_2, "
+                "halves_goals_json, total_shots_json, h2h_goals_json"
+            )
             .in_("fixture_id", chunk)
             .execute()
         )
@@ -728,6 +830,8 @@ def classify_prediction_state(pred_row: dict | None, now_utc: datetime) -> tuple
         return (0, "missing")
     if pred_row.get("prob_1") is None or pred_row.get("prob_2") is None:
         return (0, "incomplete")
+    if pred_row.get("halves_goals_json") is None or pred_row.get("total_shots_json") is None:
+        return (0, "missing_new_metrics")
     updated_raw = pred_row.get("updated_at")
     if not updated_raw:
         return (0, "no_timestamp")
@@ -811,7 +915,7 @@ def main():
     prioritized.sort(key=lambda item: (item[0], item[1]))
 
     print(
-        f"Meciuri viitoare găsite: {len(upcoming_matches)} | fără predicție: {missing_count} | expirate (>{REFRESH_HOURS}h): {stale_count} | recente: {recent_count}",
+        f"Meciuri viitoare găsite: {len(upcoming_matches)} | fără predicție / metrici noi: {missing_count} | expirate (>{REFRESH_HOURS}h): {stale_count} | recente: {recent_count}",
         flush=True,
     )
 
