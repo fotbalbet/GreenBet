@@ -18,6 +18,18 @@ export interface StatMarketBlock {
   [key: string]: number | undefined;
 }
 
+export interface HalvesGoalsBlock {
+  expected_1h?: number;
+  expected_2h?: number;
+  prob_goal_1h?: number;
+  prob_goal_2h?: number;
+  home_avg_1h?: number;
+  home_avg_2h?: number;
+  away_avg_1h?: number;
+  away_avg_2h?: number;
+  used_ht_data?: boolean;
+}
+
 export interface H2HMatchItem {
   fixture_id?: number;
   date?: string | null;
@@ -47,6 +59,8 @@ export interface PredictionData {
   prob_over_15: number | string | null;
   prob_over_25: number | string | null;
   prob_over_35: number | string | null;
+  halves_goals_json?: HalvesGoalsBlock | null;
+  total_shots_json?: StatMarketBlock | null;
   corners_json: StatMarketBlock | null;
   shots_on_goal_json: StatMarketBlock | null;
   cards_json: StatMarketBlock | null;
@@ -629,6 +643,8 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
   }, [filteredMatches, selectedFixtureId]);
 
   const pred = selectedMatch?.prediction ?? null;
+  const halves = pred?.halves_goals_json ?? null;
+  const totalShots = pred?.total_shots_json ?? null;
 
   return (
     <div className="min-h-screen bg-[#070b12] text-slate-100">
@@ -1039,27 +1055,90 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
                   )}
 
                   {activeTab === "goals" && (
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                      <div className="rounded-xl border border-emerald-500/25 bg-[#08120e] p-3.5">
-                        <div className="text-xs text-slate-400">
-                          {selectedMatch.home_team_name} marchează
+                    <div className="space-y-4">
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                        <div className="rounded-xl border border-emerald-500/25 bg-[#08120e] p-3.5">
+                          <div className="text-xs text-slate-400">
+                            {selectedMatch.home_team_name} marchează
+                          </div>
+                          <div className="mt-1 text-lg font-bold text-emerald-300">
+                            {toNum(pred?.h2h_goals_json?.home_scores_pct).toFixed(1)}%
+                          </div>
                         </div>
-                        <div className="mt-1 text-lg font-bold text-emerald-300">
-                          {toNum(pred?.h2h_goals_json?.home_scores_pct).toFixed(1)}%
+                        <div className="rounded-xl border border-sky-500/25 bg-[#08111e] p-3.5">
+                          <div className="text-xs text-slate-400">
+                            {selectedMatch.away_team_name} marchează
+                          </div>
+                          <div className="mt-1 text-lg font-bold text-sky-300">
+                            {toNum(pred?.h2h_goals_json?.away_scores_pct).toFixed(1)}%
+                          </div>
+                        </div>
+                        <div className="rounded-xl border border-amber-500/25 bg-[#16120a] p-3.5">
+                          <div className="text-xs text-amber-200/80">GG (Ambele marchează)</div>
+                          <div className="mt-1 text-lg font-bold text-amber-300">
+                            {toNum(pred?.h2h_goals_json?.gg_pct).toFixed(1)}%
+                          </div>
                         </div>
                       </div>
-                      <div className="rounded-xl border border-sky-500/25 bg-[#08111e] p-3.5">
-                        <div className="text-xs text-slate-400">
-                          {selectedMatch.away_team_name} marchează
+
+                      <div className="rounded-xl border border-slate-800 bg-[#080d17] p-4">
+                        <div className="mb-3 flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold uppercase tracking-wider text-emerald-300">
+                            Goluri pe reprize (1H / 2H)
+                          </span>
+                          <span className="text-[11px] text-slate-400">
+                            {halves?.used_ht_data
+                              ? "Din istoric HT/FT"
+                              : "Estimare standard 45%/55%"}
+                          </span>
                         </div>
-                        <div className="mt-1 text-lg font-bold text-sky-300">
-                          {toNum(pred?.h2h_goals_json?.away_scores_pct).toFixed(1)}%
-                        </div>
-                      </div>
-                      <div className="rounded-xl border border-amber-500/25 bg-[#16120a] p-3.5">
-                        <div className="text-xs text-amber-200/80">GG (Ambele marchează)</div>
-                        <div className="mt-1 text-lg font-bold text-amber-300">
-                          {toNum(pred?.h2h_goals_json?.gg_pct).toFixed(1)}%
+
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                          <div className="rounded-xl border border-slate-800 bg-[#0c1220] p-3.5">
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs font-semibold text-slate-200">
+                                Gol în prima repriză (1H)
+                              </span>
+                              <span
+                                className={`rounded border px-2 py-0.5 text-xs font-bold ${probBadgeClass(
+                                  toNum(halves?.prob_goal_1h)
+                                )}`}
+                              >
+                                {toNum(halves?.prob_goal_1h).toFixed(1)}%
+                              </span>
+                            </div>
+                            <div className="mt-2 text-xs text-slate-400">
+                              Medie așteptată 1H:{" "}
+                              <strong className="text-white">
+                                {toNum(halves?.expected_1h).toFixed(2)}
+                              </strong>{" "}
+                              ({toNum(halves?.home_avg_1h).toFixed(2)} /{" "}
+                              {toNum(halves?.away_avg_1h).toFixed(2)})
+                            </div>
+                          </div>
+
+                          <div className="rounded-xl border border-slate-800 bg-[#0c1220] p-3.5">
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs font-semibold text-slate-200">
+                                Gol în a doua repriză (2H)
+                              </span>
+                              <span
+                                className={`rounded border px-2 py-0.5 text-xs font-bold ${probBadgeClass(
+                                  toNum(halves?.prob_goal_2h)
+                                )}`}
+                              >
+                                {toNum(halves?.prob_goal_2h).toFixed(1)}%
+                              </span>
+                            </div>
+                            <div className="mt-2 text-xs text-slate-400">
+                              Medie așteptată 2H:{" "}
+                              <strong className="text-white">
+                                {toNum(halves?.expected_2h).toFixed(2)}
+                              </strong>{" "}
+                              ({toNum(halves?.home_avg_2h).toFixed(2)} /{" "}
+                              {toNum(halves?.away_avg_2h).toFixed(2)})
+                            </div>
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -1081,17 +1160,40 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
                   )}
 
                   {activeTab === "shots" && (
-                    <StatLinesGrid
-                      block={pred?.shots_on_goal_json}
-                      homeLabel={selectedMatch.home_team_name}
-                      awayLabel={selectedMatch.away_team_name}
-                      lines={[
-                        { key: "prob_home_over_45", label: "Gazde peste 4.5 șuturi pe poartă" },
-                        { key: "prob_away_over_35", label: "Oaspeți peste 3.5 șuturi pe poartă" },
-                        { key: "prob_total_over_85", label: "Total peste 8.5 șuturi pe poartă" },
-                        { key: "prob_total_over_95", label: "Total peste 9.5 șuturi pe poartă" },
-                      ]}
-                    />
+                    <div className="space-y-6">
+                      <div>
+                        <div className="mb-2.5 text-xs font-bold uppercase tracking-wider text-sky-300">
+                          Șuturi pe poartă
+                        </div>
+                        <StatLinesGrid
+                          block={pred?.shots_on_goal_json}
+                          homeLabel={selectedMatch.home_team_name}
+                          awayLabel={selectedMatch.away_team_name}
+                          lines={[
+                            { key: "prob_home_over_45", label: "Gazde peste 4.5 șuturi pe poartă" },
+                            { key: "prob_away_over_35", label: "Oaspeți peste 3.5 șuturi pe poartă" },
+                            { key: "prob_total_over_85", label: "Total peste 8.5 șuturi pe poartă" },
+                            { key: "prob_total_over_95", label: "Total peste 9.5 șuturi pe poartă" },
+                          ]}
+                        />
+                      </div>
+
+                      <div className="border-t border-slate-800/90 pt-5">
+                        <div className="mb-2.5 text-xs font-bold uppercase tracking-wider text-emerald-300">
+                          Șuturi totale (Total Shots)
+                        </div>
+                        <StatLinesGrid
+                          block={totalShots}
+                          homeLabel={selectedMatch.home_team_name}
+                          awayLabel={selectedMatch.away_team_name}
+                          lines={[
+                            { key: "prob_total_over_205", label: "Total peste 20.5 șuturi" },
+                            { key: "prob_total_over_225", label: "Total peste 22.5 șuturi" },
+                            { key: "prob_total_over_245", label: "Total peste 24.5 șuturi" },
+                          ]}
+                        />
+                      </div>
+                    </div>
                   )}
 
                   {activeTab === "cards" && (
