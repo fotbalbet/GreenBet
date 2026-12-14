@@ -8,6 +8,8 @@ import {
   Flame,
   Home,
   ListChecks,
+  RefreshCw,
+  Sparkles,
   Ticket,
   Trophy,
 } from "lucide-react";
@@ -101,6 +103,7 @@ export interface MatchRow {
 
 type NavSection = "home" | "matches" | "top15" | "tickets";
 type DetailTab = "overview" | "goals" | "corners" | "shots" | "cards" | "fouls" | "passers";
+type TicketMode = "target_odds" | "manual_odds" | "fixed_count";
 
 interface RankedPick {
   id: string;
@@ -110,6 +113,7 @@ interface RankedPick {
   matchDate: string;
   marketLabel: string;
   prob: number;
+  estimatedOdd: number;
   targetTab: DetailTab;
 }
 
@@ -275,6 +279,13 @@ function toNum(v: number | string | null | undefined): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+function toLocalDateKey(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
 function formatDateRo(iso: string): string {
   if (!iso) return "-";
   const d = new Date(iso);
@@ -300,15 +311,21 @@ function formatShortDateRo(iso: string): string {
   });
 }
 
-function isSameLocalDay(iso: string, refDate: Date = new Date()): boolean {
-  if (!iso) return false;
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return false;
-  return (
-    d.getFullYear() === refDate.getFullYear() &&
-    d.getMonth() === refDate.getMonth() &&
-    d.getDate() === refDate.getDate()
-  );
+function formatDayLabelRo(dateKey: string): string {
+  const parts = dateKey.split("-").map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return dateKey;
+  const d = new Date(parts[0], parts[1] - 1, parts[2]);
+  return d.toLocaleDateString("ro-RO", {
+    weekday: "short",
+    day: "2-digit",
+    month: "short",
+  });
+}
+
+function estimateOddFromProb(probPct: number): number {
+  const clamped = Math.max(4, Math.min(95, probPct));
+  const raw = 100 / clamped;
+  return Number(Math.max(1.05, Math.min(25, raw)).toFixed(2));
 }
 
 function probBadgeClass(pct: number): string {
@@ -562,7 +579,7 @@ function PassersList({
   );
 }
 
-function buildTopPicksForMatches(matches: MatchRow[], limit: number): RankedPick[] {
+function buildRankedPicksForMatches(matches: MatchRow[]): RankedPick[] {
   const candidates: RankedPick[] = [];
 
   for (const m of matches) {
@@ -589,6 +606,7 @@ function buildTopPicksForMatches(matches: MatchRow[], limit: number): RankedPick
           matchDate: m.match_date,
           marketLabel,
           prob: val,
+          estimatedOdd: estimateOddFromProb(val),
           targetTab,
         });
       }
@@ -659,17 +677,76 @@ function buildTopPicksForMatches(matches: MatchRow[], limit: number): RankedPick
     return a.matchDate.localeCompare(b.matchDate);
   });
 
-  // Păstrăm cel mult cel mai bun pronostic per meci ca topul să fie variat
+  // Un singur pronostic per meci (cel mai mare procent al meciului)
   const seenFixtures = new Set<number>();
   const uniquePerMatch: RankedPick[] = [];
   for (const item of candidates) {
     if (seenFixtures.has(item.fixtureId)) continue;
     seenFixtures.add(item.fixtureId);
     uniquePerMatch.push(item);
-    if (uniquePerMatch.length >= limit) break;
   }
 
   return uniquePerMatch;
+}
+
+function generateTicketPicks(
+  dayPicks: RankedPick[],
+  mode: TicketMode,
+  targetOddPreset: number,
+  manualOddValue: number,
+  fixedMatchCount: number,
+  shuffleSeed: number
+): { picks: RankedPick[]; totalOdd: number; reachedGoal: boolean } {
+  if (dayPicks.length === 0) {
+    return { picks: [], totalOdd: 0, reachedGoal: false };
+  }
+
+  // Păstrăm ordinea celor mai mari procente, cu o ușoară variație la regenerare doar între selecții apropiate
+  const ordered = [...dayPicks];
+  if (shuffleSeed > 0) {
+    const windowSize = Math.min(4, ordered.length);
+    for (let i = 0; i < ordered.length - windowSize; i += windowSize) {
+      const shift = (shuffleSeed + i) % windowSize;
+      if (shift > 0 && i + shift < ordered.length) {
+        const temp = ordered[i];
+        ordered[i] = ordered[i + shift];
+        ordered[i + shift] = temp;
+      }
+    }
+  }
+
+  if (mode === "fixed_count") {
+    const count = Math.max(1, Math.min(20, Math.floor(fixedMatchCount) || 1, ordered.length));
+    const chosen = ordered.slice(0, count);
+    const totalOdd = Number(
+      chosen.reduce((acc, item) => acc * item.estimatedOdd, 1).toFixed(2)
+    );
+    return { picks: chosen, totalOdd, reachedGoal: chosen.length === count };
+  }
+
+  const desiredOdd =
+    mode === "manual_odds"
+      ? Math.max(1.1, Math.min(5000, Number(manualOddValue) || 100))
+      : Math.max(1.1, Number(targetOddPreset) || 3);
+
+  const chosen: RankedPick[] = [];
+  let runningOdd = 1;
+  const maxLegs = 25;
+
+  for (const item of ordered) {
+    if (chosen.length >= maxLegs) break;
+    chosen.push(item);
+    runningOdd *= item.estimatedOdd;
+    if (runningOdd >= desiredOdd) {
+      break;
+    }
+  }
+
+  return {
+    picks: chosen,
+    totalOdd: Number(runningOdd.toFixed(2)),
+    reachedGoal: runningOdd >= desiredOdd,
+  };
 }
 
 export default function DashboardClient({ initialMatches }: { initialMatches: MatchRow[] }) {
@@ -684,18 +761,73 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
   );
   const [activeTab, setActiveTab] = useState<DetailTab>("overview");
 
+  // Stare pentru secțiunea Bilete
+  const todayKey = useMemo(() => toLocalDateKey(new Date()), []);
+  const [ticketDayKey, setTicketDayKey] = useState<string>(todayKey);
+  const [ticketMode, setTicketMode] = useState<TicketMode>("target_odds");
+  const [targetOddPreset, setTargetOddPreset] = useState<number>(3);
+  const [manualOddInput, setManualOddInput] = useState<string>("100");
+  const [fixedMatchCount, setFixedMatchCount] = useState<number>(4);
+  const [ticketSeed, setTicketSeed] = useState<number>(0);
+
   const allowedMatches = useMemo(() => {
     return initialMatches.filter((m) => getCompetitionMeta(m) !== null);
   }, [initialMatches]);
 
+  const availableDays = useMemo(() => {
+    const set = new Set<string>([todayKey]);
+    for (const m of allowedMatches) {
+      if (!m.match_date) continue;
+      const d = new Date(m.match_date);
+      if (!Number.isNaN(d.getTime())) {
+        set.add(toLocalDateKey(d));
+      }
+    }
+    return Array.from(set).sort();
+  }, [allowedMatches, todayKey]);
+
   const todayMatches = useMemo(() => {
-    const now = new Date();
-    return allowedMatches.filter((m) => isSameLocalDay(m.match_date, now));
-  }, [allowedMatches]);
+    return allowedMatches.filter((m) => {
+      if (!m.match_date) return false;
+      const d = new Date(m.match_date);
+      return !Number.isNaN(d.getTime()) && toLocalDateKey(d) === todayKey;
+    });
+  }, [allowedMatches, todayKey]);
 
   const top15Today = useMemo(() => {
-    return buildTopPicksForMatches(todayMatches, 15);
+    return buildRankedPicksForMatches(todayMatches).slice(0, 15);
   }, [todayMatches]);
+
+  const ticketDayMatches = useMemo(() => {
+    return allowedMatches.filter((m) => {
+      if (!m.match_date) return false;
+      const d = new Date(m.match_date);
+      return !Number.isNaN(d.getTime()) && toLocalDateKey(d) === ticketDayKey;
+    });
+  }, [allowedMatches, ticketDayKey]);
+
+  const ticketDayRankedPicks = useMemo(() => {
+    return buildRankedPicksForMatches(ticketDayMatches);
+  }, [ticketDayMatches]);
+
+  const generatedTicket = useMemo(() => {
+    const manualNum = Number(manualOddInput.replace(",", "."));
+    return generateTicketPicks(
+      ticketDayRankedPicks,
+      ticketMode,
+      targetOddPreset,
+      Number.isFinite(manualNum) && manualNum > 1 ? manualNum : 100,
+      fixedMatchCount,
+      ticketSeed
+    );
+  }, [
+    ticketDayRankedPicks,
+    ticketMode,
+    targetOddPreset,
+    manualOddInput,
+    fixedMatchCount,
+    ticketSeed,
+  ]);
 
   const countries = useMemo(() => {
     const counts = new Map<string, number>();
@@ -882,7 +1014,7 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
                   </h1>
                   <p className="mt-2 max-w-2xl text-sm text-slate-300">
                     Explorează meciurile disponibile, vezi cele mai mari 15 procente din ziua în
-                    curs sau mergi direct la analiza completă a fiecărui meci.
+                    curs sau generează bilete rapide din cele mai tari probabilități.
                   </p>
                 </div>
 
@@ -896,10 +1028,10 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
                   </button>
                   <button
                     type="button"
-                    onClick={() => setActiveNav("top15")}
+                    onClick={() => setActiveNav("tickets")}
                     className="rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-4 py-2.5 text-sm font-bold text-emerald-300 transition hover:bg-emerald-500/25"
                   >
-                    Top 15 Procentaje Azi
+                    Generează Bilet
                   </button>
                 </div>
               </div>
@@ -1627,32 +1759,231 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
           </section>
         )}
 
-        {/* SECȚIUNEA 4: BILETE */}
+        {/* SECȚIUNEA 4: GENERATOR BILETE */}
         {activeNav === "tickets" && (
-          <section className="rounded-2xl border border-slate-800 bg-[#0c1220] p-6">
-            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-              <div>
-                <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-400">
-                  <Ticket className="h-4 w-4" />
-                  <span>Generator Bilete</span>
-                </div>
-                <h2 className="mt-1 text-xl font-extrabold text-white">
-                  Secțiunea Bilete este pregătită în meniu
-                </h2>
-                <p className="mt-1.5 text-sm text-slate-300">
-                  După ce verifici bara de sus și Top 15 Procentaje, configurăm aici regulile exacte
-                  de generare a biletelor pe cote țintă și probabilitate minimă.
-                </p>
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+            {/* Panou setări bilet */}
+            <section className="space-y-4 rounded-2xl border border-slate-800 bg-[#0c1220] p-5 lg:col-span-5">
+              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-400">
+                <Sparkles className="h-4 w-4" />
+                <span>Setări Generator Bilet</span>
               </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                  Ziua meciurilor
+                </label>
+                <select
+                  value={ticketDayKey}
+                  onChange={(e) => {
+                    setTicketDayKey(e.target.value);
+                    setTicketSeed(0);
+                  }}
+                  className="w-full rounded-xl border border-emerald-500/30 bg-[#070b12] px-3.5 py-2.5 text-sm font-medium text-white focus:border-emerald-400 focus:outline-none"
+                >
+                  {availableDays.map((dayKey) => (
+                    <option key={dayKey} value={dayKey}>
+                      {dayKey === todayKey
+                        ? `Astăzi (${formatDayLabelRo(dayKey)})`
+                        : formatDayLabelRo(dayKey)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                  Mod de generare
+                </label>
+                <div className="grid grid-cols-3 gap-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setTicketMode("target_odds")}
+                    className={`rounded-xl border px-2.5 py-2.5 font-bold transition ${
+                      ticketMode === "target_odds"
+                        ? "border-emerald-400 bg-emerald-500/20 text-emerald-300"
+                        : "border-slate-700 bg-[#070b12] text-slate-300 hover:border-slate-600"
+                    }`}
+                  >
+                    Cotă țintă
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTicketMode("manual_odds")}
+                    className={`rounded-xl border px-2.5 py-2.5 font-bold transition ${
+                      ticketMode === "manual_odds"
+                        ? "border-emerald-400 bg-emerald-500/20 text-emerald-300"
+                        : "border-slate-700 bg-[#070b12] text-slate-300 hover:border-slate-600"
+                    }`}
+                  >
+                    Cotă manuală
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTicketMode("fixed_count")}
+                    className={`rounded-xl border px-2.5 py-2.5 font-bold transition ${
+                      ticketMode === "fixed_count"
+                        ? "border-emerald-400 bg-emerald-500/20 text-emerald-300"
+                        : "border-slate-700 bg-[#070b12] text-slate-300 hover:border-slate-600"
+                    }`}
+                  >
+                    Nr. meciuri
+                  </button>
+                </div>
+              </div>
+
+              {ticketMode === "target_odds" && (
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                    Alege cotă țintă
+                  </label>
+                  <div className="grid grid-cols-4 gap-2">
+                    {[2, 3, 5, 10].map((oddPreset) => (
+                      <button
+                        key={oddPreset}
+                        type="button"
+                        onClick={() => setTargetOddPreset(oddPreset)}
+                        className={`rounded-xl border py-2 text-xs font-extrabold transition ${
+                          targetOddPreset === oddPreset
+                            ? "border-emerald-400 bg-emerald-500 text-slate-950"
+                            : "border-slate-700 bg-[#070b12] text-slate-200 hover:border-emerald-500/40"
+                        }`}
+                      >
+                        @{oddPreset}.00
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {ticketMode === "manual_odds" && (
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                    Scrie cotă dorită (ex: 100)
+                  </label>
+                  <input
+                    type="number"
+                    min={1.1}
+                    max={5000}
+                    step={0.5}
+                    value={manualOddInput}
+                    onChange={(e) => setManualOddInput(e.target.value)}
+                    placeholder="Ex: 100"
+                    className="w-full rounded-xl border border-emerald-500/30 bg-[#070b12] px-3.5 py-2.5 text-sm font-bold text-white focus:border-emerald-400 focus:outline-none"
+                  />
+                </div>
+              )}
+
+              {ticketMode === "fixed_count" && (
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                    Număr fix de meciuri: <strong className="text-emerald-400">{fixedMatchCount}</strong>
+                  </label>
+                  <input
+                    type="range"
+                    min={1}
+                    max={12}
+                    step={1}
+                    value={fixedMatchCount}
+                    onChange={(e) => setFixedMatchCount(Number(e.target.value))}
+                    className="mt-1.5 w-full accent-emerald-400"
+                  />
+                </div>
+              )}
+
               <button
                 type="button"
-                onClick={() => setActiveNav("matches")}
-                className="rounded-xl border border-slate-700 bg-[#080d17] px-4 py-2.5 text-xs font-bold text-slate-200 hover:border-emerald-400"
+                onClick={() => setTicketSeed((s) => s + 1)}
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-400 bg-emerald-500 px-4 py-2.5 text-sm font-extrabold text-slate-950 transition hover:bg-emerald-400"
               >
-                Înapoi la Meciuri
+                <RefreshCw className="h-4 w-4" />
+                <span>Regenerează variantă bilet</span>
               </button>
-            </div>
-          </section>
+
+              <div className="rounded-xl border border-slate-800 bg-[#080d17] p-3.5 text-xs text-slate-400">
+                Selecția folosește cele mai mari procente din ziua aleasă ({ticketDayRankedPicks.length}{" "}
+                meciuri cu pronosticuri), câte un pronostic pe meci, cu cotă estimată din
+                probabilitate (`100 / %`).
+              </div>
+            </section>
+
+            {/* Biletul generat */}
+            <section className="rounded-2xl border border-slate-800 bg-[#0c1220] p-5 lg:col-span-7">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
+                <div>
+                  <div className="text-xs font-bold uppercase tracking-wider text-emerald-400">
+                    Bilet Generat ({formatDayLabelRo(ticketDayKey)})
+                  </div>
+                  <h2 className="mt-1 text-xl font-extrabold text-white">
+                    {generatedTicket.picks.length} selecții pe bilet
+                  </h2>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <div className="rounded-xl border border-emerald-500/35 bg-emerald-950/50 px-3.5 py-2 text-right">
+                    <div className="text-[10px] uppercase tracking-wider text-emerald-300/80">
+                      Cotă totală est.
+                    </div>
+                    <div className="text-lg font-extrabold text-emerald-300">
+                      {generatedTicket.totalOdd > 0 ? generatedTicket.totalOdd.toFixed(2) : "-"}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {!generatedTicket.reachedGoal && generatedTicket.picks.length > 0 && (
+                <div className="mb-4 rounded-xl border border-amber-500/30 bg-amber-950/30 px-4 py-2.5 text-xs text-amber-200">
+                  S-au inclus toate selecțiile disponibile / limita de siguranță a biletului; cota
+                  totală atinsă este <strong>{generatedTicket.totalOdd.toFixed(2)}</strong>.
+                </div>
+              )}
+
+              {generatedTicket.picks.length === 0 ? (
+                <div className="rounded-xl border border-slate-800 bg-[#080d17] p-8 text-center text-sm text-slate-400">
+                  Nu există meciuri cu pronosticuri calculate pentru ziua selectată.
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {generatedTicket.picks.map((pick, idx) => (
+                    <button
+                      key={pick.id}
+                      type="button"
+                      onClick={() => openMatchInMatchesTab(pick.fixtureId, pick.targetTab)}
+                      className="flex w-full items-center justify-between gap-3 rounded-xl border border-slate-800 bg-[#080d17] p-3.5 text-left transition hover:border-emerald-400/50"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 text-xs text-slate-400">
+                          <span className="font-extrabold text-emerald-300">#{idx + 1}</span>
+                          <span className="truncate">{pick.leagueLabel}</span>
+                          <span>•</span>
+                          <span className="shrink-0">{formatShortDateRo(pick.matchDate)}</span>
+                        </div>
+                        <div className="mt-1 truncate text-sm font-bold text-white">
+                          {pick.matchLabel}
+                        </div>
+                        <div className="mt-0.5 text-xs font-semibold text-sky-300">
+                          {pick.marketLabel}
+                        </div>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-2">
+                        <span
+                          className={`rounded-lg border px-2.5 py-1 text-xs font-extrabold ${probBadgeClass(
+                            pick.prob
+                          )}`}
+                        >
+                          {pick.prob.toFixed(1)}%
+                        </span>
+                        <span className="rounded-lg border border-slate-700 bg-[#0c1220] px-2.5 py-1 text-xs font-extrabold text-white">
+                          @{pick.estimatedOdd.toFixed(2)}
+                        </span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
         )}
       </div>
     </div>
