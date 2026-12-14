@@ -21,9 +21,18 @@ SKIP_API_SYNC = os.environ.get("SKIP_API_SYNC", "false").strip().lower() in {
 
 # Buget de siguranță per rulare de workflow (pentru a proteja limita de 7500/zi)
 MAX_API_CALLS_PER_RUN = int(os.environ.get("MAX_API_CALLS_PER_RUN", "2500"))
+MAX_ODDS_CALLS_PER_RUN = int(os.environ.get("MAX_ODDS_CALLS_PER_RUN", "400"))
 MAX_RUN_SECONDS = int(os.environ.get("MAX_RUN_SECONDS", "420"))
 HISTORY_MATCHES_LIMIT = 10
 REFRESH_HOURS = int(os.environ.get("REFRESH_HOURS", "12"))
+ODDS_REFRESH_HOURS = int(os.environ.get("ODDS_REFRESH_HOURS", "12"))
+PREFERRED_BOOKMAKERS = [
+    b.strip().lower()
+    for b in os.environ.get(
+        "PREFERRED_BOOKMAKERS", "Bet365,Unibet,Pinnacle,Bwin,1xBet"
+    ).split(",")
+    if b.strip()
+]
 FINISHED_STATUSES = {"FT", "AET", "PEN"}
 
 # Aceleași league_id-uri permise ca în DashboardClient.tsx
@@ -81,6 +90,7 @@ ALLOWED_LEAGUE_IDS: set[int] = {
 }
 
 api_calls_used = 0
+odds_calls_used = 0
 api_daily_limit_reached = False
 run_start_ts = time.monotonic()
 
@@ -99,6 +109,13 @@ def can_call_api() -> bool:
         and not api_daily_limit_reached
         and api_calls_used < MAX_API_CALLS_PER_RUN
         and not time_budget_exceeded()
+    )
+
+
+def can_call_odds_api() -> bool:
+    return (
+        can_call_api()
+        and odds_calls_used < MAX_ODDS_CALLS_PER_RUN
     )
 
 
@@ -127,17 +144,21 @@ def is_daily_limit_error(errors: object) -> bool:
     return "request limit for the day" in text or "rate limit" in text
 
 
-def api_get(endpoint: str, params: dict | None = None) -> dict:
-    global api_calls_used, api_daily_limit_reached
+def api_get(endpoint: str, params: dict | None = None, is_odds: bool = False) -> dict:
+    global api_calls_used, odds_calls_used, api_daily_limit_reached
     if SKIP_API_SYNC or api_daily_limit_reached:
         return {"response": [], "errors": {"skipped": "API sync disabled or daily limit reached"}}
     if not API_FOOTBALL_KEY:
         raise RuntimeError("Lipsește API_FOOTBALL_KEY din secrets.")
     if api_calls_used >= MAX_API_CALLS_PER_RUN or time_budget_exceeded():
         return {"response": [], "errors": {"budget": "Budget or time limit reached"}}
+    if is_odds and odds_calls_used >= MAX_ODDS_CALLS_PER_RUN:
+        return {"response": [], "errors": {"odds_budget": "Odds call budget reached"}}
 
     url = f"{BASE_URL}{endpoint}"
     api_calls_used += 1
+    if is_odds:
+        odds_calls_used += 1
     time.sleep(0.35)
 
     try:
@@ -430,6 +451,191 @@ def sync_team_passers(
         ).execute()
 
 
+def _safe_float_odd(raw_val: object) -> float | None:
+    if raw_val is None:
+        return None
+    try:
+        val = float(str(raw_val).replace(",", ".").strip())
+        return round(val, 2) if val > 1.0 else None
+    except (ValueError, TypeError):
+        return None
+
+
+def _extract_odds_from_bookmaker(bookmaker: dict) -> dict[str, float]:
+    extracted: dict[str, float] = {}
+    for bet in bookmaker.get("bets", []) or []:
+        bet_name = str(bet.get("name") or "").strip().lower()
+        values = bet.get("values") or []
+
+        if bet_name in {"match winner", "1x2"}:
+            for v in values:
+                label = str(v.get("value") or "").strip().lower()
+                odd = _safe_float_odd(v.get("odd"))
+                if odd is None:
+                    continue
+                if label in {"home", "1"}:
+                    extracted.setdefault("1", odd)
+                elif label in {"draw", "x"}:
+                    extracted.setdefault("X", odd)
+                elif label in {"away", "2"}:
+                    extracted.setdefault("2", odd)
+
+        elif bet_name in {"goals over/under", "over/under line"}:
+            for v in values:
+                label = str(v.get("value") or "").strip().lower().replace(",", ".")
+                odd = _safe_float_odd(v.get("odd"))
+                if odd is None:
+                    continue
+                if label == "over 1.5":
+                    extracted.setdefault("over_15", odd)
+                elif label == "under 1.5":
+                    extracted.setdefault("under_15", odd)
+                elif label == "over 2.5":
+                    extracted.setdefault("over_25", odd)
+                elif label == "under 2.5":
+                    extracted.setdefault("under_25", odd)
+                elif label == "over 3.5":
+                    extracted.setdefault("over_35", odd)
+                elif label == "under 3.5":
+                    extracted.setdefault("under_35", odd)
+
+        elif bet_name in {"both teams score", "btts"}:
+            for v in values:
+                label = str(v.get("value") or "").strip().lower()
+                odd = _safe_float_odd(v.get("odd"))
+                if odd is None:
+                    continue
+                if label == "yes":
+                    extracted.setdefault("gg", odd)
+                elif label == "no":
+                    extracted.setdefault("ng", odd)
+
+        elif bet_name in {"1st half goals", "goals over/under first half"}:
+            for v in values:
+                label = str(v.get("value") or "").strip().lower().replace(",", ".")
+                odd = _safe_float_odd(v.get("odd"))
+                if odd is not None and label == "over 0.5":
+                    extracted.setdefault("goal_1h", odd)
+
+        elif bet_name in {"2nd half goals", "goals over/under second half"}:
+            for v in values:
+                label = str(v.get("value") or "").strip().lower().replace(",", ".")
+                odd = _safe_float_odd(v.get("odd"))
+                if odd is not None and label == "over 0.5":
+                    extracted.setdefault("goal_2h", odd)
+
+    return extracted
+
+
+def fetch_real_odds_for_fixture(fixture_id: int) -> tuple[str | None, dict[str, float] | None]:
+    if not can_call_odds_api():
+        return None, None
+
+    data = api_get("/odds", {"fixture": fixture_id}, is_odds=True)
+    response_list = data.get("response") or []
+    if not response_list:
+        return None, None
+
+    bookmakers = response_list[0].get("bookmakers") or []
+    if not bookmakers:
+        return None, None
+
+    # Sortăm casele de pariuri punând primele cele din PREFERRED_BOOKMAKERS
+    def bk_rank(bk: dict) -> tuple[int, int]:
+        name = str(bk.get("name") or "").strip().lower()
+        for idx, pref in enumerate(PREFERRED_BOOKMAKERS):
+            if pref in name:
+                return (0, idx)
+        return (1, 999)
+
+    for bk in sorted(bookmakers, key=bk_rank):
+        parsed = _extract_odds_from_bookmaker(bk)
+        if parsed:
+            bk_name = str(bk.get("name") or "Bookmaker").strip()
+            return bk_name, parsed
+
+    return None, None
+
+
+def needs_odds_refresh(pred_row: dict, now_utc: datetime) -> bool:
+    if pred_row.get("real_odds_json") is None:
+        return True
+    updated_raw = pred_row.get("odds_updated_at")
+    if not updated_raw:
+        return True
+    try:
+        updated = datetime.fromisoformat(str(updated_raw).replace("Z", "+00:00"))
+        if updated.tzinfo is None:
+            updated = updated.replace(tzinfo=timezone.utc)
+        return (now_utc - updated) >= timedelta(hours=ODDS_REFRESH_HOURS)
+    except ValueError:
+        return True
+
+
+def sync_odds_for_existing_predictions(
+    supabase: Client, upcoming_matches: list[dict], now_utc: datetime
+):
+    if not can_call_odds_api() or not upcoming_matches:
+        return
+
+    fixture_ids = [
+        int(m["fixture_id"]) for m in upcoming_matches if m.get("fixture_id") is not None
+    ]
+    if not fixture_ids:
+        return
+
+    existing_preds: dict[int, dict] = {}
+    chunk_size = 200
+    for i in range(0, len(fixture_ids), chunk_size):
+        chunk = fixture_ids[i : i + chunk_size]
+        res = (
+            supabase.table("predictions")
+            .select("fixture_id, real_odds_json, odds_updated_at")
+            .in_("fixture_id", chunk)
+            .execute()
+        )
+        for row in res.data or []:
+            fid = row.get("fixture_id")
+            if fid is not None:
+                existing_preds[int(fid)] = row
+
+    targets = [
+        m
+        for m in upcoming_matches
+        if m.get("fixture_id") is not None
+        and int(m["fixture_id"]) in existing_preds
+        and needs_odds_refresh(existing_preds[int(m["fixture_id"])], now_utc)
+    ]
+
+    if not targets:
+        print("Cotele reale sunt la zi pentru pronosticurile existente.", flush=True)
+        return
+
+    print(
+        f"Preluare cote reale (/odds) pentru {len(targets)} meciuri cu pronosticuri existente (max {MAX_ODDS_CALLS_PER_RUN} apeluri)...",
+        flush=True,
+    )
+
+    updated_count = 0
+    for fix in targets:
+        if not can_call_odds_api():
+            break
+        fid = int(fix["fixture_id"])
+        bk_name, odds_map = fetch_real_odds_for_fixture(fid)
+        if odds_map:
+            supabase.table("predictions").update({
+                "real_odds_json": odds_map,
+                "bookmaker_name": bk_name,
+                "odds_updated_at": datetime.now(timezone.utc).isoformat(),
+            }).eq("fixture_id", fid).execute()
+            updated_count += 1
+
+    print(
+        f"Actualizate cote reale pentru {updated_count} meciuri (apeluri /odds folosite: {odds_calls_used}).",
+        flush=True,
+    )
+
+
 def weighted_avg(values: list[float]) -> float:
     if not values:
         return 0.0
@@ -607,10 +813,6 @@ def compute_halves_goals_prediction(
     lambda_home_ft: float,
     lambda_away_ft: float,
 ) -> dict:
-    """
-    Calculează media de goluri în 1H și 2H pe baza scorurilor HT și FT din ultimele meciuri,
-    cu fallback pe distribuția standard (0.45 / 0.55) când lipsesc datele de pauză.
-    """
     def team_half_means(matches: list[dict], fallback_ft: float) -> tuple[float, float, bool]:
         vals_1h: list[float] = []
         vals_2h: list[float] = []
@@ -975,11 +1177,14 @@ def main():
     if predictions_to_save:
         total_saved += flush_predictions_batch(supabase, predictions_to_save)
 
+    # Pas dedicat: preia cote reale (/odds) pentru pronosticurile existente care nu au sau au cote expirate
+    sync_odds_for_existing_predictions(supabase, upcoming_matches, now_utc)
+
     print(
         f"Salvate/actualizate {total_saved} predicții în Supabase (procesate în buclă: {processed_count}, durată: {elapsed_seconds()}s).",
         flush=True,
     )
-    print(f"Total cereri API-Football folosite în această rulare: {api_calls_used}", flush=True)
+    print(f"Total cereri API-Football folosite în această rulare: {api_calls_used} (din care /odds: {odds_calls_used})", flush=True)
 
 
 if __name__ == "__main__":
