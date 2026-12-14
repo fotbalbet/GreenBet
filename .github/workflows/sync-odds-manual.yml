@@ -1,0 +1,43 @@
+name: Sync Real Odds (Manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      max_odds_calls:
+        description: "Număr maxim de apeluri /odds în această rulare"
+        required: true
+        default: "200"
+        type: string
+      preferred_bookmakers:
+        description: "Case preferate (separate prin virgulă)"
+        required: false
+        default: "Bet365,Unibet,Pinnacle,Bwin,1xBet"
+        type: string
+
+jobs:
+  sync-odds:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install requests scipy supabase
+
+      - name: Run odds sync only
+        env:
+          API_FOOTBALL_KEY: ${{ secrets.API_FOOTBALL_KEY }}
+          API_FOOTBALL_MODE: ${{ secrets.API_FOOTBALL_MODE }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          ONLY_ODDS: "true"
+          MAX_ODDS_CALLS_PER_RUN: ${{ inputs.max_odds_calls }}
+          PREFERRED_BOOKMAKERS: ${{ inputs.preferred_bookmakers }}
+        run: python sync_and_calculate.py --only-odds
