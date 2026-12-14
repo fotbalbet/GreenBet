@@ -612,4 +612,271 @@ def compute_match_prediction(
     a_corn_for = weighted_avg([float(r.get("corners", 0)) for r in away_stats]) or 4.5
     a_corn_ag = weighted_avg([float(r.get("corners", 0)) for r in home_stats]) or 5.0
 
-    exp_corners_home = round((h_corn_for + a_corn_ag) / 2.0, 2
+    exp_corners_home = round((h_corn_for + a_corn_ag) / 2.0, 2)
+    exp_corners_away = round((a_corn_for + h_corn_ag) / 2.0, 2)
+    exp_corners_total = round(exp_corners_home + exp_corners_away, 2)
+
+    h_sot = weighted_avg([float(r.get("shots_on_goal", 0)) for r in home_stats]) or 4.5
+    a_sot = weighted_avg([float(r.get("shots_on_goal", 0)) for r in away_stats]) or 3.8
+    exp_sot_home = round(h_sot * 1.03, 2)
+    exp_sot_away = round(a_sot * 0.97, 2)
+    exp_sot_total = round(exp_sot_home + exp_sot_away, 2)
+
+    h_cards = weighted_avg([
+        float(r.get("yellow_cards", 0) + r.get("red_cards", 0))
+        for r in home_stats
+    ]) or 2.0
+    a_cards = weighted_avg([
+        float(r.get("yellow_cards", 0) + r.get("red_cards", 0))
+        for r in away_stats
+    ]) or 2.2
+    exp_cards_home = round(h_cards, 2)
+    exp_cards_away = round(a_cards, 2)
+    exp_cards_total = round(exp_cards_home + exp_cards_away, 2)
+
+    h_fouls = weighted_avg([float(r.get("fouls", 0)) for r in home_stats]) or 11.5
+    a_fouls = weighted_avg([float(r.get("fouls", 0)) for r in away_stats]) or 12.0
+    exp_fouls_home = round(h_fouls, 2)
+    exp_fouls_away = round(a_fouls, 2)
+    exp_fouls_total = round(exp_fouls_home + exp_fouls_away, 2)
+
+    home_id = fix.get("home_team_id")
+    away_id = fix.get("away_team_id")
+    home_last_5 = get_team_last_5_matches(supabase, home_id, fix.get("home_team_name"))
+    away_last_5 = get_team_last_5_matches(supabase, away_id, fix.get("away_team_name"))
+
+    return {
+        "fixture_id": fix["fixture_id"],
+        "prob_1": prob_1,
+        "prob_x": prob_x,
+        "prob_2": prob_2,
+        "prob_over_15": poisson_over_prob(exp_goals_total, 1.5),
+        "prob_over_25": poisson_over_prob(exp_goals_total, 2.5),
+        "prob_over_35": poisson_over_prob(exp_goals_total, 3.5),
+        "corners_json": {
+            "expected_home": exp_corners_home,
+            "expected_away": exp_corners_away,
+            "expected_total": exp_corners_total,
+            "prob_home_over_45": poisson_over_prob(exp_corners_home, 4.5),
+            "prob_away_over_35": poisson_over_prob(exp_corners_away, 3.5),
+            "prob_total_over_85": poisson_over_prob(exp_corners_total, 8.5),
+            "prob_total_over_95": poisson_over_prob(exp_corners_total, 9.5),
+            "prob_total_over_105": poisson_over_prob(exp_corners_total, 10.5),
+        },
+        "shots_on_goal_json": {
+            "expected_home": exp_sot_home,
+            "expected_away": exp_sot_away,
+            "expected_total": exp_sot_total,
+            "prob_home_over_45": poisson_over_prob(exp_sot_home, 4.5),
+            "prob_away_over_35": poisson_over_prob(exp_sot_away, 3.5),
+            "prob_total_over_85": poisson_over_prob(exp_sot_total, 8.5),
+            "prob_total_over_95": poisson_over_prob(exp_sot_total, 9.5),
+        },
+        "cards_json": {
+            "expected_home": exp_cards_home,
+            "expected_away": exp_cards_away,
+            "expected_total": exp_cards_total,
+            "prob_home_over_15": poisson_over_prob(exp_cards_home, 1.5),
+            "prob_away_over_15": poisson_over_prob(exp_cards_away, 1.5),
+            "prob_total_over_35": poisson_over_prob(exp_cards_total, 3.5),
+            "prob_total_over_45": poisson_over_prob(exp_cards_total, 4.5),
+        },
+        "fouls_json": {
+            "expected_home": exp_fouls_home,
+            "expected_away": exp_fouls_away,
+            "expected_total": exp_fouls_total,
+            "prob_home_over_115": poisson_over_prob(exp_fouls_home, 11.5),
+            "prob_away_over_115": poisson_over_prob(exp_fouls_away, 11.5),
+            "prob_total_over_225": poisson_over_prob(exp_fouls_total, 22.5),
+            "prob_total_over_245": poisson_over_prob(exp_fouls_total, 24.5),
+        },
+        "top_passers_json": {
+            "home": get_top_passers(supabase, home_id, limit=5) if home_id else [],
+            "away": get_top_passers(supabase, away_id, limit=5) if away_id else [],
+        },
+        "h2h_goals_json": {
+            **calc_last5_scoring_stats(home_last_5, away_last_5),
+            "home_last_5": home_last_5,
+            "away_last_5": away_last_5,
+        },
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def load_predictions_map(supabase: Client, fixture_ids: list[int]) -> dict[int, dict]:
+    if not fixture_ids:
+        return {}
+    pred_map: dict[int, dict] = {}
+    chunk_size = 200
+    for i in range(0, len(fixture_ids), chunk_size):
+        chunk = fixture_ids[i : i + chunk_size]
+        res = (
+            supabase.table("predictions")
+            .select("fixture_id, updated_at, prob_1, prob_x, prob_2, h2h_goals_json")
+            .in_("fixture_id", chunk)
+            .execute()
+        )
+        for row in res.data or []:
+            fid = row.get("fixture_id")
+            if fid is not None:
+                pred_map[int(fid)] = row
+    return pred_map
+
+
+def classify_prediction_state(pred_row: dict | None, now_utc: datetime) -> tuple[int, str]:
+    if not pred_row:
+        return (0, "missing")
+    if pred_row.get("prob_1") is None or pred_row.get("prob_2") is None:
+        return (0, "incomplete")
+    updated_raw = pred_row.get("updated_at")
+    if not updated_raw:
+        return (0, "no_timestamp")
+    try:
+        updated = datetime.fromisoformat(str(updated_raw).replace("Z", "+00:00"))
+        if updated.tzinfo is None:
+            updated = updated.replace(tzinfo=timezone.utc)
+        if (now_utc - updated) >= timedelta(hours=REFRESH_HOURS):
+            return (1, "stale")
+        return (2, "recent")
+    except ValueError:
+        return (0, "invalid_timestamp")
+
+
+def flush_predictions_batch(supabase: Client, batch: list[dict]) -> int:
+    if not batch:
+        return 0
+    supabase.table("predictions").upsert(batch, on_conflict="fixture_id").execute()
+    saved = len(batch)
+    batch.clear()
+    return saved
+
+
+def main():
+    print(
+        f"=== START sync_and_calculate | DAYS_AHEAD={DAYS_AHEAD} | MAX_RUN_SECONDS={MAX_RUN_SECONDS}s ===",
+        flush=True,
+    )
+    if not SUPABASE_URL or not SUPABASE_KEY:
+        raise RuntimeError("Lipsesc SUPABASE_URL sau SUPABASE_KEY din variabilele de mediu.")
+
+    supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
+
+    sync_upcoming_fixtures(supabase)
+
+    now_utc = datetime.now(timezone.utc)
+    start_of_today_iso = datetime(
+        now_utc.year, now_utc.month, now_utc.day, tzinfo=timezone.utc
+    ).isoformat()
+    max_horizon_iso = (now_utc + timedelta(days=DAYS_AHEAD + 1)).isoformat()
+
+    upcoming_res = (
+        supabase.table("fixtures")
+        .select("*")
+        .in_("status", ["NS", "TBD", "PST"])
+        .gte("match_date", start_of_today_iso)
+        .lte("match_date", max_horizon_iso)
+        .order("match_date", desc=False)
+        .limit(2000)
+        .execute()
+    )
+    raw_upcoming = upcoming_res.data or []
+    upcoming_matches = [
+        m
+        for m in raw_upcoming
+        if m.get("league_id") is not None and int(m["league_id"]) in ALLOWED_LEAGUE_IDS
+    ]
+
+    fixture_ids = [int(m["fixture_id"]) for m in upcoming_matches if m.get("fixture_id") is not None]
+    pred_map = load_predictions_map(supabase, fixture_ids)
+
+    prioritized: list[tuple[int, int, dict]] = []
+    missing_count = 0
+    stale_count = 0
+    recent_count = 0
+
+    for original_idx, fix in enumerate(upcoming_matches):
+        fid = fix.get("fixture_id")
+        rank, _ = classify_prediction_state(
+            pred_map.get(int(fid)) if fid is not None else None,
+            now_utc,
+        )
+        if rank == 0:
+            missing_count += 1
+        elif rank == 1:
+            stale_count += 1
+        else:
+            recent_count += 1
+        prioritized.append((rank, original_idx, fix))
+
+    prioritized.sort(key=lambda item: (item[0], item[1]))
+
+    print(
+        f"Meciuri viitoare găsite: {len(upcoming_matches)} | fără predicție: {missing_count} | expirate (>{REFRESH_HOURS}h): {stale_count} | recente: {recent_count}",
+        flush=True,
+    )
+
+    synced_teams_passers: set[tuple[int, int | None]] = set()
+    predictions_to_save: list[dict] = []
+    total_saved = 0
+    processed_count = 0
+
+    for rank, _, fix in prioritized:
+        if api_calls_used >= MAX_API_CALLS_PER_RUN:
+            print("S-a atins bugetul maxim de cereri API pentru această rulare.", flush=True)
+            break
+        if time_budget_exceeded():
+            print(
+                f"S-a atins limita de timp per rulare ({MAX_RUN_SECONDS}s). Salvăm ce s-a calculat.",
+                flush=True,
+            )
+            break
+
+        if rank == 2 and (missing_count > 0 or stale_count > 0):
+            continue
+
+        fid = fix.get("fixture_id")
+        home_id = fix.get("home_team_id")
+        away_id = fix.get("away_team_id")
+        season = fix.get("season")
+        league_id = fix.get("league_id")
+
+        if can_call_api():
+            print(
+                f"[{processed_count + 1}] Sincronizare + calcul {fix.get('home_team_name')} vs {fix.get('away_team_name')} (id={fid}, API={api_calls_used}, t={elapsed_seconds()}s)",
+                flush=True,
+            )
+            if home_id:
+                ensure_team_history(supabase, home_id, season, league_id)
+            if away_id and can_call_api():
+                ensure_team_history(supabase, away_id, season, league_id)
+
+            for tid in (home_id, away_id):
+                if not can_call_api():
+                    break
+                if tid and (tid, season) not in synced_teams_passers:
+                    sync_team_passers(supabase, tid, season, league_id)
+                    synced_teams_passers.add((tid, season))
+
+        home_stats = get_team_stats_series(supabase, home_id) if home_id else []
+        away_stats = get_team_stats_series(supabase, away_id) if away_id else []
+
+        pred = compute_match_prediction(supabase, fix, home_stats, away_stats)
+        predictions_to_save.append(pred)
+        processed_count += 1
+
+        if len(predictions_to_save) >= 25:
+            total_saved += flush_predictions_batch(supabase, predictions_to_save)
+            print(f"Progres: {total_saved} predicții salvate în Supabase până acum.", flush=True)
+
+    if predictions_to_save:
+        total_saved += flush_predictions_batch(supabase, predictions_to_save)
+
+    print(
+        f"Salvate/actualizate {total_saved} predicții în Supabase (procesate în buclă: {processed_count}, durată: {elapsed_seconds()}s).",
+        flush=True,
+    )
+    print(f"Total cereri API-Football folosite în această rulare: {api_calls_used}", flush=True)
+
+
+if __name__ == "__main__":
+    main()
