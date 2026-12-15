@@ -109,6 +109,7 @@ export interface MatchRow {
 type NavSection = "home" | "matches" | "top15" | "tickets";
 type DetailTab = "overview" | "goals" | "corners" | "shots" | "cards" | "fouls" | "passers";
 type TicketMode = "target_odds" | "manual_odds" | "fixed_count";
+type TicketOddsPreference = "prefer_real" | "only_real" | "all_by_prob";
 
 interface RankedPick {
   id: string;
@@ -601,7 +602,7 @@ function PassersList({
   );
 }
 
-function buildRankedPicksForMatches(matches: MatchRow[]): RankedPick[] {
+function buildAllCandidatePicksForMatches(matches: MatchRow[]): RankedPick[] {
   const candidates: RankedPick[] = [];
 
   for (const m of matches) {
@@ -699,19 +700,43 @@ function buildRankedPicksForMatches(matches: MatchRow[]): RankedPick[] {
     );
   }
 
-  candidates.sort((a, b) => {
+  return candidates;
+}
+
+function buildRankedPicksForMatches(
+  matches: MatchRow[],
+  oddsPreference: TicketOddsPreference = "all_by_prob"
+): RankedPick[] {
+  const allCandidates = buildAllCandidatePicksForMatches(matches);
+  const filteredCandidates =
+    oddsPreference === "only_real"
+      ? allCandidates.filter((c) => c.isRealOdd)
+      : allCandidates;
+
+  filteredCandidates.sort((a, b) => {
+    if (oddsPreference === "prefer_real" && a.isRealOdd !== b.isRealOdd) {
+      return a.isRealOdd ? -1 : 1;
+    }
     if (b.prob !== a.prob) return b.prob - a.prob;
     return a.matchDate.localeCompare(b.matchDate);
   });
 
-  // Un singur pronostic per meci (cel mai mare procent al meciului)
+  // Un singur pronostic per meci
   const seenFixtures = new Set<number>();
   const uniquePerMatch: RankedPick[] = [];
-  for (const item of candidates) {
+  for (const item of filteredCandidates) {
     if (seenFixtures.has(item.fixtureId)) continue;
     seenFixtures.add(item.fixtureId);
     uniquePerMatch.push(item);
   }
+
+  uniquePerMatch.sort((a, b) => {
+    if (oddsPreference === "prefer_real" && a.isRealOdd !== b.isRealOdd) {
+      return a.isRealOdd ? -1 : 1;
+    }
+    if (b.prob !== a.prob) return b.prob - a.prob;
+    return a.matchDate.localeCompare(b.matchDate);
+  });
 
   return uniquePerMatch;
 }
@@ -795,6 +820,8 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
   const todayKey = useMemo(() => toLocalDateKey(new Date()), []);
   const [ticketDayKey, setTicketDayKey] = useState<string>(todayKey);
   const [ticketMode, setTicketMode] = useState<TicketMode>("target_odds");
+  const [ticketOddsPreference, setTicketOddsPreference] =
+    useState<TicketOddsPreference>("prefer_real");
   const [targetOddPreset, setTargetOddPreset] = useState<number>(3);
   const [manualOddInput, setManualOddInput] = useState<string>("100");
   const [fixedMatchCount, setFixedMatchCount] = useState<number>(4);
@@ -825,7 +852,7 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
   }, [allowedMatches, todayKey]);
 
   const top15Today = useMemo(() => {
-    return buildRankedPicksForMatches(todayMatches).slice(0, 15);
+    return buildRankedPicksForMatches(todayMatches, "all_by_prob").slice(0, 15);
   }, [todayMatches]);
 
   const ticketDayMatches = useMemo(() => {
@@ -837,7 +864,11 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
   }, [allowedMatches, ticketDayKey]);
 
   const ticketDayRankedPicks = useMemo(() => {
-    return buildRankedPicksForMatches(ticketDayMatches);
+    return buildRankedPicksForMatches(ticketDayMatches, ticketOddsPreference);
+  }, [ticketDayMatches, ticketOddsPreference]);
+
+  const ticketDayRealOnlyCount = useMemo(() => {
+    return buildRankedPicksForMatches(ticketDayMatches, "only_real").length;
   }, [ticketDayMatches]);
 
   const generatedTicket = useMemo(() => {
@@ -1141,10 +1172,9 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
           </div>
         )}
 
-        {/* SECȚIUNEA 2: MECIURI (pagina actuală) */}
+        {/* SECȚIUNEA 2: MECIURI */}
         {activeNav === "matches" && (
           <>
-            {/* Pasul 1: Alegerea țării + competiției + filtre */}
             <section className="mb-6 rounded-2xl border border-slate-800/90 bg-[#0c1220] p-4 sm:p-5">
               <div className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-400">
                 <Trophy className="h-4 w-4" />
@@ -1241,9 +1271,7 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
               </div>
             </section>
 
-            {/* Pasul 2 & 3: Lista de meciuri + Panou detalii la click */}
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-              {/* Coloana stânga: Lista meciurilor */}
               <div className="space-y-2.5 lg:col-span-5">
                 <div className="mb-1 flex items-center justify-between px-1 text-xs text-slate-400">
                   <span className="font-semibold uppercase tracking-wider text-slate-300">
@@ -1346,7 +1374,6 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
                 </div>
               </div>
 
-              {/* Coloana dreaptă: Card detalii meci */}
               <div className="lg:col-span-7">
                 <div className="mb-1 flex items-center justify-between px-1 text-xs text-slate-400">
                   <span className="font-semibold uppercase tracking-wider text-slate-300">
@@ -1365,7 +1392,6 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
                   </div>
                 ) : (
                   <div className="overflow-hidden rounded-2xl border border-slate-800 bg-[#0b101b] shadow-xl">
-                    {/* Data deasupra bannerului verde */}
                     <div className="flex items-center justify-between border-b border-emerald-900/50 bg-[#08120e] px-5 py-2.5 text-xs text-emerald-200/90">
                       <span className="flex items-center gap-1.5 font-medium">
                         <Calendar className="h-3.5 w-3.5 text-emerald-400" />
@@ -1376,7 +1402,6 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
                       </span>
                     </div>
 
-                    {/* Banner verde închis GAZDE vs OASPEȚI */}
                     <div className="border-b border-emerald-700/50 bg-gradient-to-r from-[#143d24] via-[#1b5231] to-[#143d24] px-5 py-5">
                       <div className="grid grid-cols-3 items-center gap-2 text-center">
                         <div>
@@ -1403,14 +1428,12 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
                       </div>
                     </div>
 
-                    {/* Ultimele 5 meciuri jucate de fiecare echipă, imediat sub echipe */}
                     <LastFivePerTeamSubTeams
                       h2hBlock={pred?.h2h_goals_json}
                       homeName={selectedMatch.home_team_name}
                       awayName={selectedMatch.away_team_name}
                     />
 
-                    {/* Pronosticuri principale + GG & Marchează */}
                     <div className="space-y-3 border-b border-slate-800/90 bg-[#0c1220] px-5 py-4">
                       <div className="text-xs font-bold uppercase tracking-wider text-emerald-300">
                         Pronosticuri principale, GG &amp; Marchează
@@ -1480,7 +1503,6 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
                       </div>
                     </div>
 
-                    {/* Navigare tab-uri detalii */}
                     <div className="border-b border-slate-800/90 bg-[#0b101b] px-5 pt-3">
                       <div className="flex flex-wrap gap-1.5 text-xs">
                         {(
@@ -1510,7 +1532,6 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
                       </div>
                     </div>
 
-                    {/* Conținut tab activ */}
                     <div className="bg-[#0c1220] p-5">
                       {activeTab === "overview" && (
                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -1792,7 +1813,6 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
         {/* SECȚIUNEA 4: GENERATOR BILETE */}
         {activeNav === "tickets" && (
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-            {/* Panou setări bilet */}
             <section className="space-y-4 rounded-2xl border border-slate-800 bg-[#0c1220] p-5 lg:col-span-5">
               <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-400">
                 <Sparkles className="h-4 w-4" />
@@ -1819,6 +1839,56 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
                     </option>
                   ))}
                 </select>
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                  Sursă cote pe bilet
+                </label>
+                <div className="grid grid-cols-3 gap-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTicketOddsPreference("prefer_real");
+                      setTicketSeed(0);
+                    }}
+                    className={`rounded-xl border px-2 py-2.5 font-bold transition ${
+                      ticketOddsPreference === "prefer_real"
+                        ? "border-emerald-400 bg-emerald-500/20 text-emerald-300"
+                        : "border-slate-700 bg-[#070b12] text-slate-300 hover:border-slate-600"
+                    }`}
+                  >
+                    Preferă reale
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTicketOddsPreference("only_real");
+                      setTicketSeed(0);
+                    }}
+                    className={`rounded-xl border px-2 py-2.5 font-bold transition ${
+                      ticketOddsPreference === "only_real"
+                        ? "border-emerald-400 bg-emerald-500/20 text-emerald-300"
+                        : "border-slate-700 bg-[#070b12] text-slate-300 hover:border-slate-600"
+                    }`}
+                  >
+                    Doar reale ({ticketDayRealOnlyCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTicketOddsPreference("all_by_prob");
+                      setTicketSeed(0);
+                    }}
+                    className={`rounded-xl border px-2 py-2.5 font-bold transition ${
+                      ticketOddsPreference === "all_by_prob"
+                        ? "border-emerald-400 bg-emerald-500/20 text-emerald-300"
+                        : "border-slate-700 bg-[#070b12] text-slate-300 hover:border-slate-600"
+                    }`}
+                  >
+                    După % max
+                  </button>
+                </div>
               </div>
 
               <div>
@@ -1931,13 +2001,28 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
               </button>
 
               <div className="rounded-xl border border-slate-800 bg-[#080d17] p-3.5 text-xs text-slate-400">
-                Selecția folosește cele mai mari procente din ziua aleasă ({ticketDayRankedPicks.length}{" "}
-                meciuri cu pronosticuri), câte un pronostic pe meci, cu cotă reală din baza de
-                date unde există și fallback pe cotă estimată (`100 / %`) unde lipsește.
+                {ticketOddsPreference === "only_real" ? (
+                  <>
+                    Modul <strong>Doar reale</strong> folosește exclusiv meciurile care au cotă
+                    reală salvată în baza de date ({ticketDayRealOnlyCount} meciuri disponibile în
+                    această zi).
+                  </>
+                ) : ticketOddsPreference === "prefer_real" ? (
+                  <>
+                    Modul <strong>Preferă reale</strong> alege prioritar piața cu cotă reală din
+                    baza de date la fiecare meci ({ticketDayRealOnlyCount} meciuri cu cotă reală)
+                    și folosește <code>Est.</code> doar când lipsește cota reală.
+                  </>
+                ) : (
+                  <>
+                    Modul <strong>După % max</strong> alege cel mai mare procent din ziua aleasă (
+                    {ticketDayRankedPicks.length} meciuri), cu cotă reală unde există și fallback
+                    pe cotă estimată (<code>100 / %</code>).
+                  </>
+                )}
               </div>
             </section>
 
-            {/* Biletul generat */}
             <section className="rounded-2xl border border-slate-800 bg-[#0c1220] p-5 lg:col-span-7">
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
                 <div>
@@ -1975,7 +2060,9 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
 
               {generatedTicket.picks.length === 0 ? (
                 <div className="rounded-xl border border-slate-800 bg-[#080d17] p-8 text-center text-sm text-slate-400">
-                  Nu există meciuri cu pronosticuri calculate pentru ziua selectată.
+                  {ticketOddsPreference === "only_real"
+                    ? "Nu există încă meciuri cu cote reale salvate pentru ziua selectată. Comută pe «Preferă reale» sau rulează sincronizarea cotelor."
+                    : "Nu există meciuri cu pronosticuri calculate pentru ziua selectată."}
                 </div>
               ) : (
                 <div className="space-y-2.5">
