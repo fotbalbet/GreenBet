@@ -127,6 +127,8 @@ export interface DailyPickItem {
   sort_order?: number;
 }
 
+type PickValidationStatus = "won" | "lost" | "pending" | "no_stat";
+
 type NavSection = "home" | "matches" | "daily" | "top15" | "tickets";
 type DetailTab = "overview" | "goals" | "corners" | "shots" | "cards" | "fouls" | "passers";
 type TicketMode = "target_odds" | "manual_odds" | "fixed_count";
@@ -147,6 +149,8 @@ interface RankedPick {
   oddsUpdatedAt: string | null;
   valueEdgePct: number | null;
   targetTab: DetailTab;
+  validationStatus?: PickValidationStatus;
+  scoreLabel?: string | null;
 }
 
 interface CompetitionMeta {
@@ -396,6 +400,83 @@ function probBadgeClass(pct: number): string {
   if (pct >= 65) return "bg-emerald-500/20 text-emerald-300 border-emerald-500/40";
   if (pct >= 45) return "bg-sky-500/20 text-sky-300 border-sky-500/40";
   return "bg-amber-500/15 text-amber-200 border-amber-500/30";
+}
+
+function evaluateDailyPick(
+  marketLabel: string,
+  match: MatchRow | undefined
+): { status: PickValidationStatus; scoreLabel: string | null } {
+  if (!match) {
+    return { status: "pending", scoreLabel: null };
+  }
+
+  const hasScore =
+    match.home_goals !== null &&
+    match.home_goals !== undefined &&
+    match.away_goals !== null &&
+    match.away_goals !== undefined;
+
+  const scoreLabel = hasScore ? `${match.home_goals} - ${match.away_goals}` : null;
+  const finishedStatuses = ["FT", "AET", "PEN"];
+  const isFinished = finishedStatuses.includes((match.status ?? "").toUpperCase());
+
+  if (!hasScore || !isFinished) {
+    return { status: "pending", scoreLabel };
+  }
+
+  const hg = Number(match.home_goals);
+  const ag = Number(match.away_goals);
+  if (!Number.isFinite(hg) || !Number.isFinite(ag)) {
+    return { status: "pending", scoreLabel };
+  }
+
+  const totalGoals = hg + ag;
+  const lbl = marketLabel.toLowerCase();
+
+  if (lbl.startsWith("1 (") || lbl === "1") {
+    return { status: hg > ag ? "won" : "lost", scoreLabel };
+  }
+  if (lbl.startsWith("x (") || lbl === "x") {
+    return { status: hg === ag ? "won" : "lost", scoreLabel };
+  }
+  if (lbl.startsWith("2 (") || lbl === "2") {
+    return { status: ag > hg ? "won" : "lost", scoreLabel };
+  }
+  if (lbl.startsWith("1x") || lbl === "1x") {
+    return { status: hg >= ag ? "won" : "lost", scoreLabel };
+  }
+  if (lbl.startsWith("x2") || lbl === "x2") {
+    return { status: ag >= hg ? "won" : "lost", scoreLabel };
+  }
+  if (lbl.startsWith("12") || lbl === "12") {
+    return { status: hg !== ag ? "won" : "lost", scoreLabel };
+  }
+  if (lbl.includes("peste 1.5") || lbl.includes("over 1.5")) {
+    return { status: totalGoals > 1.5 ? "won" : "lost", scoreLabel };
+  }
+  if (lbl.includes("peste 2.5") || lbl.includes("over 2.5")) {
+    return { status: totalGoals > 2.5 ? "won" : "lost", scoreLabel };
+  }
+  if (lbl.includes("peste 3.5") || lbl.includes("over 3.5")) {
+    return { status: totalGoals > 3.5 ? "won" : "lost", scoreLabel };
+  }
+  if (lbl.startsWith("gg") || lbl.includes("ambele marchează")) {
+    return { status: hg > 0 && ag > 0 ? "won" : "lost", scoreLabel };
+  }
+  if (lbl.startsWith("ng") || lbl.includes("nu marchează ambele")) {
+    return { status: hg === 0 || ag === 0 ? "won" : "lost", scoreLabel };
+  }
+
+  const homeLower = (match.home_team_name ?? "").trim().toLowerCase();
+  const awayLower = (match.away_team_name ?? "").trim().toLowerCase();
+  if (homeLower && lbl.includes(`${homeLower} marchează`)) {
+    return { status: hg > 0 ? "won" : "lost", scoreLabel };
+  }
+  if (awayLower && lbl.includes(`${awayLower} marchează`)) {
+    return { status: ag > 0 ? "won" : "lost", scoreLabel };
+  }
+
+  return { status: "no_stat", scoreLabel };
 }
 
 function getFormOutcome(
@@ -1036,6 +1117,7 @@ export default function DashboardClient({
     supabaseClient
       .from("daily_picks")
       .select("*")
+      .order("pick_date", { ascending: false })
       .order("sort_order", { ascending: true })
       .order("id", { ascending: true })
       .then(({ data, error }) => {
@@ -1070,6 +1152,18 @@ export default function DashboardClient({
     }
     return map;
   }, [allowedMatches]);
+
+  const dailyAvailableDays = useMemo(() => {
+    const set = new Set<string>([todayKey]);
+    for (const dp of dailyPicks) {
+      if (dp.pick_date) set.add(dp.pick_date);
+    }
+    for (const m of allowedMatches) {
+      const dk = getDateKeyFromIso(m.match_date);
+      if (dk && dk >= todayKey) set.add(dk);
+    }
+    return Array.from(set).sort((a, b) => b.localeCompare(a));
+  }, [dailyPicks, allowedMatches, todayKey]);
 
   const candidateMatchesForDaily = useMemo(() => {
     const dayMatches = allowedMatches.filter(
@@ -1111,6 +1205,7 @@ export default function DashboardClient({
         dp.is_real_odd && impliedPct > 0
           ? Number((dp.prob - impliedPct).toFixed(1))
           : null;
+      const evaluated = evaluateDailyPick(dp.market_label, m);
 
       return {
         id: `daily-${dp.id ?? index}-${dp.fixture_id}-${dp.market_label}`,
@@ -1126,9 +1221,25 @@ export default function DashboardClient({
         oddsUpdatedAt: m?.prediction?.odds_updated_at ?? null,
         valueEdgePct,
         targetTab: "overview",
+        validationStatus: evaluated.status,
+        scoreLabel: evaluated.scoreLabel,
       };
     });
   }, [currentDayDailyPicks, matchByFixtureId]);
+
+  const dailyValidationSummary = useMemo(() => {
+    let won = 0;
+    let lost = 0;
+    let pending = 0;
+    for (const p of dailyRankedPicks) {
+      if (p.validationStatus === "won") won += 1;
+      else if (p.validationStatus === "lost") lost += 1;
+      else if (p.validationStatus === "pending") pending += 1;
+    }
+    const settled = won + lost;
+    const winRatePct = settled > 0 ? Number(((won / settled) * 100).toFixed(1)) : null;
+    return { won, lost, pending, settled, winRatePct };
+  }, [dailyRankedPicks]);
 
   const dailyExcludedSet = useMemo(() => new Set<string>(dailyExcludedIds), [dailyExcludedIds]);
 
@@ -2451,16 +2562,25 @@ export default function DashboardClient({
           </>
         )}
 
-        {/* SECȚIUNEA 3: MECIURILE ZILEI + GENERATOR PE NUMĂR DE MECIURI */}
+        {/* SECȚIUNEA 3: MECIURILE ZILEI + VALIDARE + ISTORIC + GENERATOR PE NUMĂR DE MECIURI */}
         {activeNav === "daily" && (
           <div className="space-y-6">
-            {/* Bara de zi + autentificare admin */}
+            {/* Bara de zi (inclusiv zile trecute) + bilanț validare + autentificare admin */}
             <section className="rounded-2xl border border-slate-800 bg-[#0c1220] p-5">
               <div className="flex flex-col justify-between gap-4 border-b border-slate-800 pb-4 lg:flex-row lg:items-center">
                 <div>
-                  <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-400">
+                  <div className="flex flex-wrap items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-400">
                     <Trophy className="h-4 w-4" />
-                    <span>Selecție curată • {dailyRankedPicks.length} meciuri alese</span>
+                    <span>
+                      {dailyDateKey < todayKey ? "Istoric zi trecută" : "Selecție curată"} •{" "}
+                      {dailyRankedPicks.length} meciuri
+                    </span>
+                    {dailyValidationSummary.winRatePct !== null && (
+                      <span className="rounded border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] text-emerald-300">
+                        {dailyValidationSummary.won}/{dailyValidationSummary.settled} corecte (
+                        {dailyValidationSummary.winRatePct}%)
+                      </span>
+                    )}
                   </div>
                   <h2 className="mt-1 text-xl font-extrabold text-white">Meciurile zilei</h2>
                 </div>
@@ -2468,7 +2588,7 @@ export default function DashboardClient({
                 <div className="flex flex-wrap items-center gap-3">
                   <div>
                     <label className="sr-only" htmlFor="daily-date-select">
-                      Ziua
+                      Ziua / Istoric
                     </label>
                     <select
                       id="daily-date-select"
@@ -2480,10 +2600,12 @@ export default function DashboardClient({
                       }}
                       className="rounded-xl border border-emerald-500/30 bg-[#070b12] px-3.5 py-2 text-xs font-bold text-white focus:border-emerald-400 focus:outline-none sm:text-sm"
                     >
-                      {availableDays.map((dk) => (
+                      {dailyAvailableDays.map((dk) => (
                         <option key={dk} value={dk}>
                           {dk === todayKey
                             ? `Astăzi (${formatDayLabelRo(dk)})`
+                            : dk < todayKey
+                            ? `Istoric • ${formatDayLabelRo(dk)} (${dk})`
                             : formatDayLabelRo(dk)}
                         </option>
                       ))}
@@ -2540,6 +2662,38 @@ export default function DashboardClient({
                   )}
                 </div>
               </div>
+
+              {/* Rezumat validare pe ziua selectată */}
+              {dailyRankedPicks.length > 0 && (
+                <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                  <div className="rounded-xl border border-emerald-500/25 bg-[#08130e] px-3.5 py-2.5">
+                    <div className="text-[11px] text-emerald-300/80">Corecte</div>
+                    <div className="mt-0.5 text-lg font-extrabold text-emerald-300">
+                      {dailyValidationSummary.won}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-rose-500/25 bg-[#17090e] px-3.5 py-2.5">
+                    <div className="text-[11px] text-rose-300/80">Greșite</div>
+                    <div className="mt-0.5 text-lg font-extrabold text-rose-300">
+                      {dailyValidationSummary.lost}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-slate-800 bg-[#080d17] px-3.5 py-2.5">
+                    <div className="text-[11px] text-slate-400">În așteptare</div>
+                    <div className="mt-0.5 text-lg font-extrabold text-slate-200">
+                      {dailyValidationSummary.pending}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-sky-500/25 bg-[#08121f] px-3.5 py-2.5">
+                    <div className="text-[11px] text-sky-300/80">Rată reușită</div>
+                    <div className="mt-0.5 text-lg font-extrabold text-sky-300">
+                      {dailyValidationSummary.winRatePct !== null
+                        ? `${dailyValidationSummary.winRatePct}%`
+                        : "-"}
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {authMessage && (
                 <div className="mt-3 rounded-xl border border-emerald-500/30 bg-emerald-950/30 px-3.5 py-2 text-xs text-emerald-200">
@@ -2610,7 +2764,7 @@ export default function DashboardClient({
             </section>
 
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-              {/* Lista meciurilor alese de tine */}
+              {/* Lista meciurilor alese de tine + status validare */}
               <section className="space-y-2.5 rounded-2xl border border-slate-800 bg-[#0c1220] p-5 lg:col-span-6">
                 <div className="mb-2 flex items-center justify-between">
                   <h3 className="text-sm font-extrabold uppercase tracking-wider text-emerald-300">
@@ -2644,9 +2798,29 @@ export default function DashboardClient({
                           className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-slate-800 bg-[#080d17] p-3.5 transition hover:border-emerald-400/50"
                         >
                           <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2 text-xs text-slate-400">
+                            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
                               <span className="font-extrabold text-emerald-300">#{idx + 1}</span>
                               <span className="truncate">{pick.leagueLabel}</span>
+                              {pick.scoreLabel && (
+                                <span className="rounded bg-slate-800 px-1.5 py-0.5 font-extrabold text-white">
+                                  {pick.scoreLabel}
+                                </span>
+                              )}
+                              {pick.validationStatus === "won" && (
+                                <span className="rounded border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-extrabold text-emerald-300">
+                                  Corect
+                                </span>
+                              )}
+                              {pick.validationStatus === "lost" && (
+                                <span className="rounded border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-extrabold text-rose-300">
+                                  Greșit
+                                </span>
+                              )}
+                              {pick.validationStatus === "pending" && (
+                                <span className="rounded border border-slate-700 bg-slate-800/70 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
+                                  În așteptare
+                                </span>
+                              )}
                             </div>
                             <div className="mt-1 truncate text-sm font-bold text-white">
                               {pick.matchLabel}
