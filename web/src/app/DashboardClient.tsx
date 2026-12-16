@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
+import { createClient, type User } from "@supabase/supabase-js";
 import {
   ArrowUpRight,
   Calendar,
@@ -10,10 +11,14 @@ import {
   Flame,
   Home,
   ListChecks,
+  Lock,
+  LogOut,
+  Plus,
   RefreshCw,
   RotateCcw,
   Sparkles,
   Ticket,
+  Trash2,
   Trophy,
   X as CloseIcon,
 } from "lucide-react";
@@ -110,7 +115,19 @@ export interface MatchRow {
   prediction: PredictionData | null;
 }
 
-type NavSection = "home" | "matches" | "top15" | "tickets";
+export interface DailyPickItem {
+  id?: number;
+  fixture_id: number;
+  pick_date: string;
+  market_label: string;
+  prob: number;
+  odd: number;
+  is_real_odd: boolean;
+  bookmaker_name: string | null;
+  sort_order?: number;
+}
+
+type NavSection = "home" | "matches" | "daily" | "top15" | "tickets";
 type DetailTab = "overview" | "goals" | "corners" | "shots" | "cards" | "fouls" | "passers";
 type TicketMode = "target_odds" | "manual_odds" | "fixed_count";
 type TicketOddsPreference = "prefer_real" | "only_real" | "best_value" | "all_by_prob";
@@ -448,7 +465,7 @@ function GreenBetLogo() {
           </span>
         </div>
         <p className="text-xs text-slate-400">
-          Analiză meciuri, top procente ale zilei și bilete
+          Analiză meciuri, meciurile zilei, top procente și bilete
         </p>
       </div>
     </div>
@@ -931,7 +948,13 @@ function generateTicketPicks(
   };
 }
 
-export default function DashboardClient({ initialMatches }: { initialMatches: MatchRow[] }) {
+export default function DashboardClient({
+  initialMatches,
+  initialDailyPicks = [],
+}: {
+  initialMatches: MatchRow[];
+  initialDailyPicks?: DailyPickItem[];
+}) {
   const [activeNav, setActiveNav] = useState<NavSection>("home");
   const [search, setSearch] = useState("");
   const [selectedCountry, setSelectedCountry] = useState("ALL");
@@ -945,7 +968,21 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
   );
   const [activeTab, setActiveTab] = useState<DetailTab>("overview");
 
-  // Stare pentru secțiunea Bilete
+  // Supabase client (doar în browser, opțional dacă sunt setate variabilele NEXT_PUBLIC_*)
+  const supabaseClient = useMemo(() => {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    if (!url || !anonKey) return null;
+    return createClient(url, anonKey);
+  }, []);
+
+  const [adminUser, setAdminUser] = useState<User | null>(null);
+  const [authEmail, setAuthEmail] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authMessage, setAuthMessage] = useState<string | null>(null);
+
+  // Stare pentru secțiunea Meciurile zilei
   const todayKey = useMemo(() => toLocalDateKey(new Date()), []);
   const tomorrowKey = useMemo(() => {
     const d = new Date();
@@ -953,6 +990,17 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
     return toLocalDateKey(d);
   }, []);
 
+  const [dailyPicks, setDailyPicks] = useState<DailyPickItem[]>(initialDailyPicks);
+  const [dailyDateKey, setDailyDateKey] = useState<string>(todayKey);
+  const [pickFixtureIdInput, setPickFixtureIdInput] = useState<string>("");
+  const [pickMarketChoice, setPickMarketChoice] = useState<string>("AUTO");
+  const [dailyStatusMsg, setDailyStatusMsg] = useState<string | null>(null);
+  const [dailyTicketCount, setDailyTicketCount] = useState<number>(3);
+  const [dailyTicketSeed, setDailyTicketSeed] = useState<number>(0);
+  const [dailyExcludedIds, setDailyExcludedIds] = useState<string[]>([]);
+  const [copiedDailyTicket, setCopiedDailyTicket] = useState<boolean>(false);
+
+  // Stare pentru secțiunea Bilete
   const [ticketDayKey, setTicketDayKey] = useState<string>(todayKey);
   const [ticketMode, setTicketMode] = useState<TicketMode>("target_odds");
   const [ticketOddsPreference, setTicketOddsPreference] =
@@ -967,9 +1015,143 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
   const [ticketSeed, setTicketSeed] = useState<number>(0);
   const [copiedTicket, setCopiedTicket] = useState<boolean>(false);
 
+  useEffect(() => {
+    if (!supabaseClient) return;
+    let mounted = true;
+    supabaseClient.auth.getUser().then(({ data }) => {
+      if (mounted) setAdminUser(data.user ?? null);
+    });
+    const { data: listener } = supabaseClient.auth.onAuthStateChange((_event, session) => {
+      if (mounted) setAdminUser(session?.user ?? null);
+    });
+    return () => {
+      mounted = false;
+      listener.subscription.unsubscribe();
+    };
+  }, [supabaseClient]);
+
+  useEffect(() => {
+    if (!supabaseClient) return;
+    let active = true;
+    supabaseClient
+      .from("daily_picks")
+      .select("*")
+      .order("sort_order", { ascending: true })
+      .order("id", { ascending: true })
+      .then(({ data, error }) => {
+        if (!active || error || !Array.isArray(data)) return;
+        setDailyPicks(
+          data.map((row) => ({
+            id: row.id,
+            fixture_id: Number(row.fixture_id),
+            pick_date: String(row.pick_date),
+            market_label: String(row.market_label),
+            prob: Number(row.prob),
+            odd: Number(row.odd),
+            is_real_odd: Boolean(row.is_real_odd),
+            bookmaker_name: row.bookmaker_name ? String(row.bookmaker_name) : null,
+            sort_order: Number(row.sort_order ?? 0),
+          }))
+        );
+      });
+    return () => {
+      active = false;
+    };
+  }, [supabaseClient]);
+
   const allowedMatches = useMemo(() => {
     return initialMatches.filter((m) => getCompetitionMeta(m) !== null);
   }, [initialMatches]);
+
+  const matchByFixtureId = useMemo(() => {
+    const map = new Map<number, MatchRow>();
+    for (const m of allowedMatches) {
+      map.set(m.fixture_id, m);
+    }
+    return map;
+  }, [allowedMatches]);
+
+  const candidateMatchesForDaily = useMemo(() => {
+    const dayMatches = allowedMatches.filter(
+      (m) => getDateKeyFromIso(m.match_date) === dailyDateKey
+    );
+    return dayMatches.length > 0 ? dayMatches : allowedMatches;
+  }, [allowedMatches, dailyDateKey]);
+
+  useEffect(() => {
+    if (candidateMatchesForDaily.length > 0) {
+      const exists = candidateMatchesForDaily.some(
+        (m) => String(m.fixture_id) === pickFixtureIdInput
+      );
+      if (!exists) {
+        setPickFixtureIdInput(String(candidateMatchesForDaily[0].fixture_id));
+      }
+    }
+  }, [candidateMatchesForDaily, pickFixtureIdInput]);
+
+  const currentDayDailyPicks = useMemo(() => {
+    return dailyPicks.filter((dp) => dp.pick_date === dailyDateKey);
+  }, [dailyPicks, dailyDateKey]);
+
+  const dailyRankedPicks = useMemo<RankedPick[]>(() => {
+    return currentDayDailyPicks.map((dp, index) => {
+      const m = matchByFixtureId.get(dp.fixture_id);
+      const meta = m ? getCompetitionMeta(m) : null;
+      const leagueLabel = m
+        ? meta
+          ? `${meta.country} • ${meta.label ?? m.league_name}`
+          : m.league_name
+        : "Competiție";
+      const matchLabel = m
+        ? `${m.home_team_name} vs ${m.away_team_name}`
+        : `Meci #${dp.fixture_id}`;
+      const matchDate = m?.match_date ?? `${dp.pick_date}T18:00:00Z`;
+      const impliedPct = dp.odd > 1 ? 100 / dp.odd : 0;
+      const valueEdgePct =
+        dp.is_real_odd && impliedPct > 0
+          ? Number((dp.prob - impliedPct).toFixed(1))
+          : null;
+
+      return {
+        id: `daily-${dp.id ?? index}-${dp.fixture_id}-${dp.market_label}`,
+        fixtureId: dp.fixture_id,
+        matchLabel,
+        leagueLabel,
+        matchDate,
+        marketLabel: dp.market_label,
+        prob: toNum(dp.prob),
+        odd: toNum(dp.odd) > 1 ? toNum(dp.odd) : estimateOddFromProb(toNum(dp.prob)),
+        isRealOdd: Boolean(dp.is_real_odd),
+        bookmakerName: dp.is_real_odd ? dp.bookmaker_name : null,
+        oddsUpdatedAt: m?.prediction?.odds_updated_at ?? null,
+        valueEdgePct,
+        targetTab: "overview",
+      };
+    });
+  }, [currentDayDailyPicks, matchByFixtureId]);
+
+  const dailyExcludedSet = useMemo(() => new Set<string>(dailyExcludedIds), [dailyExcludedIds]);
+
+  const dailyGeneratedTicket = useMemo(() => {
+    const eligible = dailyRankedPicks.filter((p) => !dailyExcludedSet.has(p.id));
+    if (eligible.length === 0) {
+      return { picks: [], totalOdd: 0, realOddsCount: 0 };
+    }
+    const ordered = [...eligible];
+    if (dailyTicketSeed > 0 && ordered.length > 1) {
+      const shift = dailyTicketSeed % ordered.length;
+      const rotated = [...ordered.slice(shift), ...ordered.slice(0, shift)];
+      ordered.splice(0, ordered.length, ...rotated);
+    }
+    const count = Math.max(
+      1,
+      Math.min(15, Math.floor(dailyTicketCount) || 1, ordered.length)
+    );
+    const chosen = ordered.slice(0, count);
+    const totalOdd = Number(chosen.reduce((acc, item) => acc * item.odd, 1).toFixed(2));
+    const realOddsCount = chosen.filter((item) => item.isRealOdd).length;
+    return { picks: chosen, totalOdd, realOddsCount };
+  }, [dailyRankedPicks, dailyExcludedSet, dailyTicketCount, dailyTicketSeed]);
 
   const valueFixtureIds = useMemo(() => {
     const allPicks = buildAllCandidatePicksForMatches(allowedMatches);
@@ -1214,6 +1396,198 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
     setActiveNav("matches");
   };
 
+  const handleAdminLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!supabaseClient) {
+      setAuthMessage("Configurează NEXT_PUBLIC_SUPABASE_URL și NEXT_PUBLIC_SUPABASE_ANON_KEY.");
+      return;
+    }
+    setAuthLoading(true);
+    setAuthMessage(null);
+    const { error } = await supabaseClient.auth.signInWithPassword({
+      email: authEmail.trim(),
+      password: authPassword,
+    });
+    setAuthLoading(false);
+    if (error) {
+      setAuthMessage(error.message);
+    } else {
+      setAuthPassword("");
+      setAuthMessage("Autentificat cu succes.");
+    }
+  };
+
+  const handleAdminLogout = async () => {
+    if (!supabaseClient) return;
+    await supabaseClient.auth.signOut();
+    setAuthMessage(null);
+  };
+
+  const buildPickPayloadFromMatch = (m: MatchRow, marketChoice: string): DailyPickItem => {
+    const p = m.prediction;
+    const p1 = toNum(p?.prob_1);
+    const px = toNum(p?.prob_x);
+    const p2 = toNum(p?.prob_2);
+    const o15 = toNum(p?.prob_over_15);
+    const o25 = toNum(p?.prob_over_25);
+    const gg = toNum(p?.h2h_goals_json?.gg_pct);
+    const ng = gg > 0 ? Math.max(1, Number((100 - gg).toFixed(1))) : 0;
+    const dc1x = p1 > 0 && px > 0 ? Math.min(99, Number((p1 + px).toFixed(1))) : 0;
+    const dcx2 = px > 0 && p2 > 0 ? Math.min(99, Number((px + p2).toFixed(1))) : 0;
+
+    const options: {
+      key: string;
+      label: string;
+      prob: number;
+      oddsKey?: string;
+      fallbackKeys?: string[];
+    }[] = [
+      { key: "1", label: "1 (Victorie Gazde)", prob: p1, oddsKey: "1" },
+      { key: "X", label: "X (Egal)", prob: px, oddsKey: "X" },
+      { key: "2", label: "2 (Victorie Oaspeți)", prob: p2, oddsKey: "2" },
+      { key: "1X", label: "1X (Gazde sau Egal)", prob: dc1x, oddsKey: "1X", fallbackKeys: ["home_draw", "1x"] },
+      { key: "X2", label: "X2 (Egal sau Oaspeți)", prob: dcx2, oddsKey: "X2", fallbackKeys: ["draw_away", "x2"] },
+      { key: "o15", label: "Peste 1.5 Goluri", prob: o15, oddsKey: "over_15" },
+      { key: "o25", label: "Peste 2.5 Goluri", prob: o25, oddsKey: "over_25" },
+      { key: "gg", label: "GG (Ambele marchează)", prob: gg, oddsKey: "gg" },
+      { key: "ng", label: "NG (Nu marchează ambele)", prob: ng, oddsKey: "ng", fallbackKeys: ["btts_no"] },
+    ];
+
+    const chosenOpt =
+      marketChoice === "AUTO"
+        ? [...options].sort((a, b) => b.prob - a.prob)[0]
+        : options.find((o) => o.key === marketChoice) ?? options[0];
+
+    const finalProb = chosenOpt.prob > 0 ? chosenOpt.prob : 55;
+    const resolved = resolveMarketOdd(
+      p?.real_odds_json,
+      chosenOpt.oddsKey,
+      finalProb,
+      chosenOpt.fallbackKeys ?? []
+    );
+
+    return {
+      fixture_id: m.fixture_id,
+      pick_date: dailyDateKey,
+      market_label: chosenOpt.label,
+      prob: Number(finalProb.toFixed(1)),
+      odd: resolved.odd,
+      is_real_odd: resolved.isRealOdd,
+      bookmaker_name: resolved.isRealOdd ? p?.bookmaker_name ?? null : null,
+      sort_order: currentDayDailyPicks.length + 1,
+    };
+  };
+
+  const handleAddDailyPick = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setDailyStatusMsg(null);
+
+    if (!adminUser) {
+      setDailyStatusMsg("Trebuie să fii logat ca admin pentru a adăuga meciuri.");
+      return;
+    }
+
+    const fid = Number(pickFixtureIdInput);
+    const match = matchByFixtureId.get(fid);
+    if (!match) {
+      setDailyStatusMsg("Selectează un meci valid din listă.");
+      return;
+    }
+
+    const payload = buildPickPayloadFromMatch(match, pickMarketChoice);
+
+    if (supabaseClient) {
+      const { data, error } = await supabaseClient
+        .from("daily_picks")
+        .upsert(payload, { onConflict: "fixture_id,pick_date,market_label" })
+        .select("*")
+        .single();
+
+      if (error) {
+        setDailyStatusMsg(`Eroare salvare: ${error.message}`);
+        return;
+      }
+
+      if (data) {
+        const savedItem: DailyPickItem = {
+          id: data.id,
+          fixture_id: Number(data.fixture_id),
+          pick_date: String(data.pick_date),
+          market_label: String(data.market_label),
+          prob: Number(data.prob),
+          odd: Number(data.odd),
+          is_real_odd: Boolean(data.is_real_odd),
+          bookmaker_name: data.bookmaker_name ? String(data.bookmaker_name) : null,
+          sort_order: Number(data.sort_order ?? 0),
+        };
+        setDailyPicks((prev) => {
+          const filtered = prev.filter(
+            (item) =>
+              !(
+                item.fixture_id === savedItem.fixture_id &&
+                item.pick_date === savedItem.pick_date &&
+                item.market_label === savedItem.market_label
+              )
+          );
+          return [...filtered, savedItem];
+        });
+        setDailyExcludedIds([]);
+        setDailyStatusMsg(`Adăugat: ${match.home_team_name} vs ${match.away_team_name}`);
+        return;
+      }
+    }
+
+    setDailyPicks((prev) => [...prev, payload]);
+    setDailyExcludedIds([]);
+    setDailyStatusMsg("Adăugat local.");
+  };
+
+  const handleRemoveDailyPick = async (item: DailyPickItem) => {
+    if (!adminUser) return;
+    setDailyStatusMsg(null);
+
+    if (supabaseClient && item.id) {
+      const { error } = await supabaseClient.from("daily_picks").delete().eq("id", item.id);
+      if (error) {
+        setDailyStatusMsg(`Eroare ștergere: ${error.message}`);
+        return;
+      }
+    }
+
+    setDailyPicks((prev) =>
+      prev.filter((row) => {
+        if (item.id && row.id) return row.id !== item.id;
+        return !(
+          row.fixture_id === item.fixture_id &&
+          row.pick_date === item.pick_date &&
+          row.market_label === item.market_label
+        );
+      })
+    );
+  };
+
+  const handleCopyDailyTicket = async () => {
+    if (dailyGeneratedTicket.picks.length === 0) return;
+    const lines = [
+      `GreenBet • Bilet din Meciurile zilei (${formatDayLabelRo(dailyDateKey)}) — Cotă totală: @${dailyGeneratedTicket.totalOdd.toFixed(2)}`,
+      ...dailyGeneratedTicket.picks.map(
+        (pick, i) =>
+          `${i + 1}. ${pick.matchLabel} | ${pick.marketLabel} (${pick.prob.toFixed(1)}%) @${pick.odd.toFixed(2)}${
+            pick.isRealOdd ? ` [Real${pick.bookmakerName ? ` • ${pick.bookmakerName}` : ""}]` : " [Est.]"
+          }`
+      ),
+    ];
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(lines.join("\n"));
+        setCopiedDailyTicket(true);
+        setTimeout(() => setCopiedDailyTicket(false), 2000);
+      }
+    } catch {
+      // Ignorăm dacă clipboard-ul este blocat
+    }
+  };
+
   const handleExcludeFixture = (e: React.MouseEvent, fixtureId: number) => {
     e.stopPropagation();
     setExcludedFixtureIds((prev) => (prev.includes(fixtureId) ? prev : [...prev, fixtureId]));
@@ -1249,6 +1623,12 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
       label: "Meciuri",
       icon: <ListChecks className="h-4 w-4" />,
       badge: allowedMatches.length,
+    },
+    {
+      key: "daily",
+      label: "Meciurile zilei",
+      icon: <Trophy className="h-4 w-4" />,
+      badge: currentDayDailyPicks.length,
     },
     {
       key: "top15",
@@ -1325,17 +1705,17 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
                 <div className="flex flex-wrap gap-2.5">
                   <button
                     type="button"
-                    onClick={() => setActiveNav("matches")}
+                    onClick={() => setActiveNav("daily")}
                     className="rounded-xl border border-emerald-400 bg-emerald-500 px-4 py-2.5 text-sm font-bold text-slate-950 transition hover:bg-emerald-400"
                   >
-                    Vezi Meciuri
+                    Meciurile zilei
                   </button>
                   <button
                     type="button"
-                    onClick={() => setActiveNav("tickets")}
+                    onClick={() => setActiveNav("matches")}
                     className="rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-4 py-2.5 text-sm font-bold text-emerald-300 transition hover:bg-emerald-500/25"
                   >
-                    Generează Bilet
+                    Vezi Meciuri
                   </button>
                 </div>
               </div>
@@ -1348,9 +1728,9 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
                   </div>
                 </div>
                 <div className="rounded-xl border border-slate-800 bg-[#080d17] p-4">
-                  <div className="text-xs text-slate-400">Total meciuri încărcate</div>
+                  <div className="text-xs text-slate-400">Meciurile zilei alese</div>
                   <div className="mt-1 text-2xl font-extrabold text-emerald-300">
-                    {allowedMatches.length}
+                    {currentDayDailyPicks.length}
                   </div>
                 </div>
                 <div className="rounded-xl border border-slate-800 bg-[#080d17] p-4">
@@ -2071,7 +2451,402 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
           </>
         )}
 
-        {/* SECȚIUNEA 3: TOP 15 PROCENTAJE DIN ZIUA ÎN CURS */}
+        {/* SECȚIUNEA 3: MECIURILE ZILEI + GENERATOR PE NUMĂR DE MECIURI */}
+        {activeNav === "daily" && (
+          <div className="space-y-6">
+            {/* Bara de zi + autentificare admin */}
+            <section className="rounded-2xl border border-slate-800 bg-[#0c1220] p-5">
+              <div className="flex flex-col justify-between gap-4 border-b border-slate-800 pb-4 lg:flex-row lg:items-center">
+                <div>
+                  <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-400">
+                    <Trophy className="h-4 w-4" />
+                    <span>Selecție curată • {dailyRankedPicks.length} meciuri alese</span>
+                  </div>
+                  <h2 className="mt-1 text-xl font-extrabold text-white">Meciurile zilei</h2>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <div>
+                    <label className="sr-only" htmlFor="daily-date-select">
+                      Ziua
+                    </label>
+                    <select
+                      id="daily-date-select"
+                      value={dailyDateKey}
+                      onChange={(e) => {
+                        setDailyDateKey(e.target.value);
+                        setDailyExcludedIds([]);
+                        setDailyTicketSeed(0);
+                      }}
+                      className="rounded-xl border border-emerald-500/30 bg-[#070b12] px-3.5 py-2 text-xs font-bold text-white focus:border-emerald-400 focus:outline-none sm:text-sm"
+                    >
+                      {availableDays.map((dk) => (
+                        <option key={dk} value={dk}>
+                          {dk === todayKey
+                            ? `Astăzi (${formatDayLabelRo(dk)})`
+                            : formatDayLabelRo(dk)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {adminUser ? (
+                    <div className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-950/40 px-3 py-2 text-xs">
+                      <span className="font-semibold text-emerald-300">
+                        Admin: {adminUser.email}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleAdminLogout}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-[#070b12] px-2.5 py-1 font-bold text-slate-200 hover:border-rose-500/40 hover:text-rose-300"
+                      >
+                        <LogOut className="h-3.5 w-3.5" />
+                        <span>Ieși</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <form
+                      onSubmit={handleAdminLogin}
+                      className="flex flex-wrap items-center gap-2"
+                    >
+                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-400">
+                        <Lock className="h-3.5 w-3.5 text-emerald-400" />
+                        <span>Doar admin:</span>
+                      </span>
+                      <input
+                        type="email"
+                        required
+                        value={authEmail}
+                        onChange={(e) => setAuthEmail(e.target.value)}
+                        placeholder="Email admin"
+                        className="rounded-xl border border-slate-700 bg-[#070b12] px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
+                      />
+                      <input
+                        type="password"
+                        required
+                        value={authPassword}
+                        onChange={(e) => setAuthPassword(e.target.value)}
+                        placeholder="Parolă"
+                        className="rounded-xl border border-slate-700 bg-[#070b12] px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
+                      />
+                      <button
+                        type="submit"
+                        disabled={authLoading}
+                        className="rounded-xl border border-emerald-400 bg-emerald-500 px-3 py-1.5 text-xs font-extrabold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-60"
+                      >
+                        {authLoading ? "..." : "Logare"}
+                      </button>
+                    </form>
+                  )}
+                </div>
+              </div>
+
+              {authMessage && (
+                <div className="mt-3 rounded-xl border border-emerald-500/30 bg-emerald-950/30 px-3.5 py-2 text-xs text-emerald-200">
+                  {authMessage}
+                </div>
+              )}
+
+              {/* Formular vizibil doar după logarea ta ca admin */}
+              {adminUser && (
+                <form
+                  onSubmit={handleAddDailyPick}
+                  className="mt-4 grid grid-cols-1 gap-3 rounded-xl border border-emerald-500/25 bg-[#080d17] p-4 md:grid-cols-12"
+                >
+                  <div className="md:col-span-6">
+                    <label className="mb-1 block text-xs font-medium text-slate-300">
+                      Adaugă meci în Meciurile zilei
+                    </label>
+                    <select
+                      value={pickFixtureIdInput}
+                      onChange={(e) => setPickFixtureIdInput(e.target.value)}
+                      className="w-full rounded-xl border border-slate-700 bg-[#0c1220] px-3 py-2 text-xs font-semibold text-white focus:border-emerald-400 focus:outline-none sm:text-sm"
+                    >
+                      {candidateMatchesForDaily.map((m) => (
+                        <option key={m.fixture_id} value={m.fixture_id}>
+                          {m.home_team_name} vs {m.away_team_name} ({formatShortDateRo(m.match_date)})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="md:col-span-4">
+                    <label className="mb-1 block text-xs font-medium text-slate-300">
+                      Piață / pronostic
+                    </label>
+                    <select
+                      value={pickMarketChoice}
+                      onChange={(e) => setPickMarketChoice(e.target.value)}
+                      className="w-full rounded-xl border border-slate-700 bg-[#0c1220] px-3 py-2 text-xs font-semibold text-white focus:border-emerald-400 focus:outline-none sm:text-sm"
+                    >
+                      <option value="AUTO">Auto (% cel mai mare)</option>
+                      <option value="1">1 (Victorie Gazde)</option>
+                      <option value="X">X (Egal)</option>
+                      <option value="2">2 (Victorie Oaspeți)</option>
+                      <option value="1X">1X (Gazde sau Egal)</option>
+                      <option value="X2">X2 (Egal sau Oaspeți)</option>
+                      <option value="o15">Peste 1.5 Goluri</option>
+                      <option value="o25">Peste 2.5 Goluri</option>
+                      <option value="gg">GG (Ambele marchează)</option>
+                      <option value="ng">NG (Nu marchează ambele)</option>
+                    </select>
+                  </div>
+
+                  <div className="flex items-end md:col-span-2">
+                    <button
+                      type="submit"
+                      className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-400 bg-emerald-500 px-3 py-2 text-xs font-extrabold text-slate-950 transition hover:bg-emerald-400 sm:text-sm"
+                    >
+                      <Plus className="h-4 w-4" />
+                      <span>Adaugă</span>
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {dailyStatusMsg && (
+                <div className="mt-3 text-xs font-medium text-emerald-300">{dailyStatusMsg}</div>
+              )}
+            </section>
+
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+              {/* Lista meciurilor alese de tine */}
+              <section className="space-y-2.5 rounded-2xl border border-slate-800 bg-[#0c1220] p-5 lg:col-span-6">
+                <div className="mb-2 flex items-center justify-between">
+                  <h3 className="text-sm font-extrabold uppercase tracking-wider text-emerald-300">
+                    Meciuri alese ({dailyRankedPicks.length})
+                  </h3>
+                  <span className="text-xs text-slate-400">
+                    Click pe meci pentru detalii
+                  </span>
+                </div>
+
+                {dailyRankedPicks.length === 0 ? (
+                  <div className="rounded-xl border border-slate-800 bg-[#080d17] p-8 text-center text-sm text-slate-400">
+                    Nu au fost adăugate încă meciuri la „Meciurile zilei” pentru această dată.
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {dailyRankedPicks.map((pick, idx) => {
+                      const rawRow = currentDayDailyPicks[idx];
+                      return (
+                        <div
+                          key={pick.id}
+                          onClick={() => openMatchInMatchesTab(pick.fixtureId, "overview")}
+                          role="button"
+                          tabIndex={0}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              openMatchInMatchesTab(pick.fixtureId, "overview");
+                            }
+                          }}
+                          className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-slate-800 bg-[#080d17] p-3.5 transition hover:border-emerald-400/50"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2 text-xs text-slate-400">
+                              <span className="font-extrabold text-emerald-300">#{idx + 1}</span>
+                              <span className="truncate">{pick.leagueLabel}</span>
+                            </div>
+                            <div className="mt-1 truncate text-sm font-bold text-white">
+                              {pick.matchLabel}
+                            </div>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs font-semibold text-sky-300">
+                              <span>{pick.marketLabel}</span>
+                              <span className="rounded border border-slate-700 bg-slate-800/80 px-1.5 py-0.5 text-[10px] text-slate-300">
+                                {pick.isRealOdd
+                                  ? `Real${pick.bookmakerName ? ` • ${pick.bookmakerName}` : ""}`
+                                  : "Est."}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="flex shrink-0 items-center gap-2">
+                            <span
+                              className={`rounded-lg border px-2.5 py-1 text-xs font-extrabold ${probBadgeClass(
+                                pick.prob
+                              )}`}
+                            >
+                              {pick.prob.toFixed(1)}%
+                            </span>
+                            <span className="rounded-lg border border-slate-700 bg-[#0c1220] px-2.5 py-1 text-xs font-extrabold text-white">
+                              @{pick.odd.toFixed(2)}
+                            </span>
+                            {adminUser && rawRow && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleRemoveDailyPick(rawRow);
+                                }}
+                                title="Șterge din Meciurile zilei"
+                                className="rounded-lg border border-slate-800 bg-[#0c1220] p-1.5 text-slate-400 transition hover:border-rose-500/40 hover:bg-rose-950/40 hover:text-rose-300"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+
+              {/* Generator de bilete pe număr de meciuri din Meciurile zilei */}
+              <section className="space-y-4 rounded-2xl border border-slate-800 bg-[#0c1220] p-5 lg:col-span-6">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
+                  <div>
+                    <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-emerald-400">
+                      <Sparkles className="h-4 w-4" />
+                      <span>Generator pe număr de meciuri</span>
+                    </div>
+                    <h3 className="mt-1 text-lg font-extrabold text-white">
+                      Bilet din Meciurile zilei ({dailyGeneratedTicket.picks.length} meciuri)
+                    </h3>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    {dailyGeneratedTicket.picks.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleCopyDailyTicket}
+                        className="flex items-center gap-1.5 rounded-xl border border-slate-700 bg-[#080d17] px-3 py-2 text-xs font-bold text-slate-200 transition hover:border-emerald-400/50"
+                      >
+                        {copiedDailyTicket ? (
+                          <>
+                            <Check className="h-3.5 w-3.5 text-emerald-400" />
+                            <span className="text-emerald-300">Copiat!</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5 text-emerald-300" />
+                            <span>Copiază</span>
+                          </>
+                        )}
+                      </button>
+                    )}
+
+                    <div className="rounded-xl border border-emerald-500/35 bg-emerald-950/50 px-3.5 py-2 text-right">
+                      <div className="text-[10px] uppercase tracking-wider text-emerald-300/80">
+                        Cotă totală
+                      </div>
+                      <div className="text-lg font-extrabold text-emerald-300">
+                        {dailyGeneratedTicket.totalOdd > 0
+                          ? dailyGeneratedTicket.totalOdd.toFixed(2)
+                          : "-"}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-800 bg-[#080d17] p-4">
+                  <div className="mb-2 flex items-center justify-between text-xs">
+                    <span className="font-medium text-slate-300">
+                      Alege numărul de meciuri pe bilet:
+                    </span>
+                    <strong className="text-sm text-emerald-400">{dailyTicketCount}</strong>
+                  </div>
+
+                  <div className="mb-3 flex flex-wrap gap-1.5">
+                    {[1, 2, 3, 4, 5, 6].map((cnt) => (
+                      <button
+                        key={cnt}
+                        type="button"
+                        onClick={() => setDailyTicketCount(cnt)}
+                        className={`rounded-lg border px-3 py-1.5 text-xs font-extrabold transition ${
+                          dailyTicketCount === cnt
+                            ? "border-emerald-400 bg-emerald-500 text-slate-950"
+                            : "border-slate-700 bg-[#0c1220] text-slate-200 hover:border-emerald-500/40"
+                        }`}
+                      >
+                        {cnt} {cnt === 1 ? "meci" : "meciuri"}
+                      </button>
+                    ))}
+                  </div>
+
+                  <input
+                    type="range"
+                    min={1}
+                    max={Math.max(1, Math.min(12, dailyRankedPicks.length || 1))}
+                    step={1}
+                    value={dailyTicketCount}
+                    onChange={(e) => setDailyTicketCount(Number(e.target.value))}
+                    className="w-full accent-emerald-400"
+                  />
+
+                  <div className="mt-3 flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setDailyTicketSeed((s) => s + 1)}
+                      className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-emerald-400 bg-emerald-500 px-4 py-2 text-xs font-extrabold text-slate-950 transition hover:bg-emerald-400 sm:text-sm"
+                    >
+                      <RefreshCw className="h-4 w-4" />
+                      <span>Rotire / Regenerează</span>
+                    </button>
+
+                    {dailyExcludedIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setDailyExcludedIds([])}
+                        className="flex items-center gap-1 rounded-xl border border-slate-700 bg-[#0c1220] px-3 py-2 text-xs font-bold text-slate-200 hover:border-emerald-500/40"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        <span>({dailyExcludedIds.length})</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {dailyGeneratedTicket.picks.length === 0 ? (
+                  <div className="rounded-xl border border-slate-800 bg-[#080d17] p-6 text-center text-sm text-slate-400">
+                    Adaugă meciuri în „Meciurile zilei” ca să poți genera biletul.
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {dailyGeneratedTicket.picks.map((pick, idx) => (
+                      <div
+                        key={pick.id}
+                        className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-[#080d17] p-3"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-sm font-bold text-white">
+                            <span className="mr-1.5 text-emerald-300">#{idx + 1}</span>
+                            {pick.matchLabel}
+                          </div>
+                          <div className="mt-0.5 text-xs font-semibold text-sky-300">
+                            {pick.marketLabel}{" "}
+                            <span className="text-slate-400">({pick.prob.toFixed(1)}%)</span>
+                          </div>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-2">
+                          <span className="rounded-lg border border-slate-700 bg-[#0c1220] px-2.5 py-1 text-xs font-extrabold text-white">
+                            @{pick.odd.toFixed(2)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDailyExcludedIds((prev) =>
+                                prev.includes(pick.id) ? prev : [...prev, pick.id]
+                              )
+                            }
+                            title="Scoate din bilet"
+                            className="rounded-lg border border-slate-800 bg-[#0c1220] p-1.5 text-slate-400 hover:border-rose-500/40 hover:text-rose-300"
+                          >
+                            <CloseIcon className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </div>
+          </div>
+        )}
+
+        {/* SECȚIUNEA 4: TOP 15 PROCENTAJE DIN ZIUA ÎN CURS */}
         {activeNav === "top15" && (
           <section className="rounded-2xl border border-slate-800 bg-[#0c1220] p-5">
             <div className="mb-4 flex flex-col justify-between gap-2 border-b border-slate-800 pb-4 sm:flex-row sm:items-center">
@@ -2135,7 +2910,7 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
           </section>
         )}
 
-        {/* SECȚIUNEA 4: GENERATOR BILETE */}
+        {/* SECȚIUNEA 5: GENERATOR BILETE */}
         {activeNav === "tickets" && (
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
             <section className="space-y-4 rounded-2xl border border-slate-800 bg-[#0c1220] p-5 lg:col-span-5">
