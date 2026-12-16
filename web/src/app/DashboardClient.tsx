@@ -1027,9 +1027,75 @@ function generateTicketPicks(
     picks: chosen,
     totalOdd: Number(runningOdd.toFixed(2)),
     realOddsCount,
-    reachedGoal: runningOdd >= desiredOdd,
+   reachedGoal: runningOdd >= desiredOdd,
   };
 }
+
+type ManualPickOverride = "auto" | "won" | "lost" | "pending";
+
+const MANUAL_PICK_OVERRIDES_STORAGE_KEY = "greenbet_manual_pick_overrides_v1";
+
+function getPickOverrideKey(
+  pickId: number | string | undefined,
+  fixtureId: number,
+  pickDate: string,
+  marketLabel: string
+): string {
+  return pickId !== undefined && pickId !== null
+    ? `id:${pickId}`
+    : `key:${fixtureId}|${pickDate}|${marketLabel}`;
+}
+
+export default function DashboardClient({
+  initialMatches,
+  initialDailyPicks = [],
+}: {
+  initialMatches: MatchRow[];
+  initialDailyPicks?: DailyPickItem[];
+}) {
+  const [activeNav, setActiveNav] = useState<NavSection>("home");
+  const [search, setSearch] = useState("");
+  const [selectedCountry, setSelectedCountry] = useState("ALL");
+  const [selectedLeague, setSelectedLeague] = useState("ALL");
+  const [matchesDayFilter, setMatchesDayFilter] = useState<MatchesDayFilter>("ALL");
+  const [onlyUpcoming, setOnlyUpcoming] = useState(true);
+  const [onlyValueMatches, setOnlyValueMatches] = useState(false);
+  const [minProb, setMinProb] = useState<number>(0);
+
+  const [manualPickOverrides, setManualPickOverrides] = useState<
+    Record<string, ManualPickOverride>
+  >(() => {
+    if (typeof window === "undefined") return {};
+    try {
+      const raw = window.localStorage.getItem(MANUAL_PICK_OVERRIDES_STORAGE_KEY);
+      return raw ? (JSON.parse(raw) as Record<string, ManualPickOverride>) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      window.localStorage.setItem(
+        MANUAL_PICK_OVERRIDES_STORAGE_KEY,
+        JSON.stringify(manualPickOverrides)
+      );
+    } catch {
+      // ignoră erorile de storage
+    }
+  }, [manualPickOverrides]);
+
+  const setPickManualStatus = (overrideKey: string, nextStatus: ManualPickOverride) => {
+    setManualPickOverrides((prev) => {
+      if (nextStatus === "auto") {
+        const copy = { ...prev };
+        delete copy[overrideKey];
+        return copy;
+      }
+      return { ...prev, [overrideKey]: nextStatus };
+    });
+  };
 
 export default function DashboardClient({
   initialMatches,
@@ -1082,6 +1148,40 @@ export default function DashboardClient({
   const [dailyTicketSeed, setDailyTicketSeed] = useState<number>(0);
   const [dailyExcludedIds, setDailyExcludedIds] = useState<string[]>([]);
   const [copiedDailyTicket, setCopiedDailyTicket] = useState<boolean>(false);
+  const [manualPickOverrides, setManualPickOverrides] = useState<
+    Record<string, ManualPickOverride>
+  >(() => {
+    if (typeof window === "undefined") return {};
+    try {
+      const raw = window.localStorage.getItem(MANUAL_PICK_OVERRIDES_STORAGE_KEY);
+      return raw ? (JSON.parse(raw) as Record<string, ManualPickOverride>) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      window.localStorage.setItem(
+        MANUAL_PICK_OVERRIDES_STORAGE_KEY,
+        JSON.stringify(manualPickOverrides)
+      );
+    } catch {
+      // ignoră erorile de storage
+    }
+  }, [manualPickOverrides]);
+
+  const setPickManualStatus = (overrideKey: string, nextStatus: ManualPickOverride) => {
+    setManualPickOverrides((prev) => {
+      if (nextStatus === "auto") {
+        const copy = { ...prev };
+        delete copy[overrideKey];
+        return copy;
+      }
+      return { ...prev, [overrideKey]: nextStatus };
+    });
+  };
 
   // Stare pentru secțiunea Bilete
   const [ticketDayKey, setTicketDayKey] = useState<string>(todayKey);
@@ -1092,7 +1192,7 @@ export default function DashboardClient({
   const [manualOddInput, setManualOddInput] = useState<string>("100");
   const [fixedMatchCount, setFixedMatchCount] = useState<number>(4);
   const [minLegOddInput, setMinLegOddInput] = useState<string>("");
-  const [maxLegOddInput, setMaxLegOddInput] = useState<string>("");
+  const [maxLegOddInput, setMaxLegOddInut] = useState<string>("");p
   const [minValuePct, setMinValuePct] = useState<number>(0);
   const [excludedFixtureIds, setExcludedFixtureIds] = useState<number[]>([]);
   const [ticketSeed, setTicketSeed] = useState<number>(0);
@@ -1207,7 +1307,16 @@ export default function DashboardClient({
         dp.is_real_odd && impliedPct > 0
           ? Number((dp.prob - impliedPct).toFixed(1))
           : null;
-      const evaluated = evaluateDailyPick(dp.market_label, m);
+     const evaluated = evaluateDailyPick(dp.market_label, m);
+      const overrideKey = getPickOverrideKey(
+        dp.id,
+        dp.fixture_id,
+        dp.pick_date,
+        dp.market_label
+      );
+      const manualOverride = manualPickOverrides[overrideKey] ?? "auto";
+      const resolvedStatus: PickValidationStatus =
+        manualOverride === "auto" ? evaluated.status : manualOverride;
 
       return {
         id: `daily-${dp.id ?? index}-${dp.fixture_id}-${dp.market_label}`,
@@ -1223,11 +1332,11 @@ export default function DashboardClient({
         oddsUpdatedAt: m?.prediction?.odds_updated_at ?? null,
         valueEdgePct,
         targetTab: "overview",
-        validationStatus: evaluated.status,
+        validationStatus: resolvedStatus,
         scoreLabel: evaluated.scoreLabel,
       };
     });
-  }, [currentDayDailyPicks, matchByFixtureId]);
+  }, [currentDayDailyPicks, matchByFixtureId, manualPickOverrides]);
 
   const dailyValidationSummary = useMemo(() => {
     let won = 0;
@@ -1582,6 +1691,61 @@ if (onlyUpcoming && (!isUpcomingOrLiveStatus || !isWithinActiveWindow)) {
       { key: "o25", label: "Peste 2.5 Goluri", prob: o25, oddsKey: "over_25" },
       { key: "gg", label: "GG (Ambele marchează)", prob: gg, oddsKey: "gg" },
       { key: "ng", label: "NG (Nu marchează ambele)", prob: ng, oddsKey: "ng", fallbackKeys: ["btts_no"] },
+
+      // Cornere: meci (inclusiv Peste 6.5 și Peste 7.5), echipă, repriză
+      { key: "corners_meci_o65", label: "Cornere meci • Peste 6.5", prob: 0, oddsKey: "corners_over_65" },
+      { key: "corners_meci_o75", label: "Cornere meci • Peste 7.5", prob: 0, oddsKey: "corners_over_75" },
+      { key: "corners_meci_o85", label: "Cornere meci • Peste 8.5", prob: 0, oddsKey: "corners_over_85" },
+      { key: "corners_meci_o95", label: "Cornere meci • Peste 9.5", prob: 0, oddsKey: "corners_over_95" },
+      { key: "corners_meci_o105", label: "Cornere meci • Peste 10.5", prob: 0, oddsKey: "corners_over_105" },
+      { key: "corners_meci_u85", label: "Cornere meci • Sub 8.5", prob: 0, oddsKey: "corners_under_85" },
+      { key: "corners_meci_u95", label: "Cornere meci • Sub 9.5", prob: 0, oddsKey: "corners_under_95" },
+      { key: "corners_meci_u105", label: "Cornere meci • Sub 10.5", prob: 0, oddsKey: "corners_under_105" },
+      { key: "corners_echipa_home_o35", label: "Cornere echipă (Gazde) • Peste 3.5", prob: 0 },
+      { key: "corners_echipa_home_o45", label: "Cornere echipă (Gazde) • Peste 4.5", prob: 0 },
+      { key: "corners_echipa_home_o55", label: "Cornere echipă (Gazde) • Peste 5.5", prob: 0 },
+      { key: "corners_echipa_away_o25", label: "Cornere echipă (Oaspeți) • Peste 2.5", prob: 0 },
+      { key: "corners_echipa_away_o35", label: "Cornere echipă (Oaspeți) • Peste 3.5", prob: 0 },
+      { key: "corners_echipa_away_o45", label: "Cornere echipă (Oaspeți) • Peste 4.5", prob: 0 },
+      { key: "corners_repriza_1h_o35", label: "Cornere repriză (R1) • Peste 3.5", prob: 0 },
+      { key: "corners_repriza_1h_o45", label: "Cornere repriză (R1) • Peste 4.5", prob: 0 },
+      { key: "corners_repriza_2h_o45", label: "Cornere repriză (R2) • Peste 4.5", prob: 0 },
+      { key: "corners_repriza_2h_o55", label: "Cornere repriză (R2) • Peste 5.5", prob: 0 },
+
+      // Cartonașe: meci, echipă, repriză
+      { key: "cards_meci_o25", label: "Cartonașe meci • Peste 2.5", prob: 0, oddsKey: "cards_over_25" },
+      { key: "cards_meci_o35", label: "Cartonașe meci • Peste 3.5", prob: 0, oddsKey: "cards_over_35" },
+      { key: "cards_meci_o45", label: "Cartonașe meci • Peste 4.5", prob: 0, oddsKey: "cards_over_45" },
+      { key: "cards_echipa_home_o15", label: "Cartonașe echipă (Gazde) • Peste 1.5", prob: 0 },
+      { key: "cards_echipa_away_o15", label: "Cartonașe echipă (Oaspeți) • Peste 1.5", prob: 0 },
+      { key: "cards_repriza_1h_o15", label: "Cartonașe repriză (R1) • Peste 1.5", prob: 0 },
+      { key: "cards_repriza_2h_o25", label: "Cartonașe repriză (R2) • Peste 2.5", prob: 0 },
+
+      // Șuturi: total meci sau echipă
+      { key: "shots_total_o185", label: "Șuturi total • Peste 18.5", prob: 0 },
+      { key: "shots_total_o205", label: "Șuturi total • Peste 20.5", prob: 0 },
+      { key: "shots_total_o225", label: "Șuturi total • Peste 22.5", prob: 0 },
+      { key: "shots_total_o245", label: "Șuturi total • Peste 24.5", prob: 0 },
+      { key: "shots_total_o265", label: "Șuturi total • Peste 26.5", prob: 0 },
+      { key: "shots_echipa_home_o95", label: "Șuturi echipă (Gazde) • Peste 9.5", prob: 0 },
+      { key: "shots_echipa_home_o115", label: "Șuturi echipă (Gazde) • Peste 11.5", prob: 0 },
+      { key: "shots_echipa_home_o135", label: "Șuturi echipă (Gazde) • Peste 13.5", prob: 0 },
+      { key: "shots_echipa_away_o85", label: "Șuturi echipă (Oaspeți) • Peste 8.5", prob: 0 },
+      { key: "shots_echipa_away_o105", label: "Șuturi echipă (Oaspeți) • Peste 10.5", prob: 0 },
+      { key: "shots_echipa_away_o125", label: "Șuturi echipă (Oaspeți) • Peste 12.5", prob: 0 },
+
+      // Faulturi: total meci sau echipă
+      { key: "fouls_total_o185", label: "Faulturi total • Peste 18.5", prob: 0 },
+      { key: "fouls_total_o205", label: "Faulturi total • Peste 20.5", prob: 0 },
+      { key: "fouls_total_o225", label: "Faulturi total • Peste 22.5", prob: 0 },
+      { key: "fouls_total_o245", label: "Faulturi total • Peste 24.5", prob: 0 },
+      { key: "fouls_total_o265", label: "Faulturi total • Peste 26.5", prob: 0 },
+      { key: "fouls_echipa_home_o95", label: "Faulturi echipă (Gazde) • Peste 9.5", prob: 0 },
+      { key: "fouls_echipa_home_o115", label: "Faulturi echipă (Gazde) • Peste 11.5", prob: 0 },
+      { key: "fouls_echipa_home_o135", label: "Faulturi echipă (Gazde) • Peste 13.5", prob: 0 },
+      { key: "fouls_echipa_away_o95", label: "Faulturi echipă (Oaspeți) • Peste 9.5", prob: 0 },
+      { key: "fouls_echipa_away_o115", label: "Faulturi echipă (Oaspeți) • Peste 11.5", prob: 0 },
+      { key: "fouls_echipa_away_o135", label: "Faulturi echipă (Oaspeți) • Peste 13.5", prob: 0 },
     ];
 
     const chosenOpt =
@@ -2864,9 +3028,47 @@ if (onlyUpcoming && (!isUpcomingOrLiveStatus || !isWithinActiveWindow)) {
                             >
                               {pick.prob.toFixed(1)}%
                             </span>
-                            <span className="rounded-lg border border-slate-700 bg-[#0c1220] px-2.5 py-1 text-xs font-extrabold text-white">
+                           <span className="rounded-lg border border-slate-700 bg-[#0c1220] px-2.5 py-1 text-xs font-extrabold text-white">
                               @{pick.odd.toFixed(2)}
                             </span>
+                            {rawRow && (
+                              <div
+                                onClick={(e) => e.stopPropagation()}
+                                className="flex items-center gap-1 rounded-lg border border-slate-800 bg-[#0c1220] p-1 text-[10px] font-bold"
+                              >
+                                {(
+                                  [
+                                    { code: "won", label: "Câștigat" },
+                                    { code: "lost", label: "Pierdut" },
+                                    { code: "pending", label: "Așteptare" },
+                                    { code: "auto", label: "Auto" },
+                                  ] as { code: ManualPickOverride; label: string }[]
+                                ).map((st) => {
+                                  const overrideKey = getPickOverrideKey(
+                                    rawRow.id,
+                                    rawRow.fixture_id,
+                                    rawRow.pick_date,
+                                    rawRow.market_label
+                                  );
+                                  const currentOverride = manualPickOverrides[overrideKey] ?? "auto";
+                                  const isActive = currentOverride === st.code;
+                                  return (
+                                    <button
+                                      key={st.code}
+                                      type="button"
+                                      onClick={() => setPickManualStatus(overrideKey, st.code)}
+                                      className={`rounded px-1.5 py-0.5 transition ${
+                                        isActive
+                                          ? "bg-emerald-500 text-slate-950"
+                                          : "text-slate-300 hover:bg-slate-800"
+                                      }`}
+                                    >
+                                      {st.label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
                             {adminUser && rawRow && (
                               <button
                                 type="button"
