@@ -1439,6 +1439,7 @@ export default function DashboardClient({
       }
       if (matchesDayFilter === "TOMORROW" && getDateKeyFromIso(m.match_date) !== tomorrowKey) {
         return false;
+      }
     const UPCOMING_OR_LIVE_STATUSES = [
   "NS",
   "TBD",
