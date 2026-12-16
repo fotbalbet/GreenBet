@@ -1439,10 +1439,27 @@ export default function DashboardClient({
       }
       if (matchesDayFilter === "TOMORROW" && getDateKeyFromIso(m.match_date) !== tomorrowKey) {
         return false;
-      }
-      if (onlyUpcoming && !["NS", "TBD", "PST"].includes(m.status)) {
-        return false;
-      }
+    const UPCOMING_OR_LIVE_STATUSES = [
+  "NS",
+  "TBD",
+  "1H",
+  "HT",
+  "2H",
+  "ET",
+  "BT",
+  "P",
+  "LIVE",
+];
+
+const isUpcomingOrLiveStatus = UPCOMING_OR_LIVE_STATUSES.includes(m.status);
+const matchTime = new Date(m.match_date).getTime();
+// Marjă de ~4 ore în urmă pentru meciurile începute / în desfășurare
+const isWithinActiveWindow =
+  Number.isFinite(matchTime) && matchTime >= Date.now() - 4 * 60 * 60 * 1000;
+
+if (onlyUpcoming && (!isUpcomingOrLiveStatus || !isWithinActiveWindow)) {
+  return false;
+}
       if (onlyValueMatches && !valueFixtureIds.has(m.fixture_id)) {
         return false;
       }
