@@ -113,7 +113,7 @@ export interface MatchRow {
 type NavSection = "home" | "matches" | "top15" | "tickets";
 type DetailTab = "overview" | "goals" | "corners" | "shots" | "cards" | "fouls" | "passers";
 type TicketMode = "target_odds" | "manual_odds" | "fixed_count";
-type TicketOddsPreference = "prefer_real" | "only_real" | "all_by_prob";
+type TicketOddsPreference = "prefer_real" | "only_real" | "best_value" | "all_by_prob";
 type MatchesDayFilter = "ALL" | "TODAY" | "TOMORROW";
 
 interface RankedPick {
@@ -820,22 +820,37 @@ function buildRankedPicksForMatches(
   matches: MatchRow[],
   oddsPreference: TicketOddsPreference = "all_by_prob",
   minLegOdd: number = 1.0,
-  maxLegOdd: number = 999
+  maxLegOdd: number = 999,
+  minValuePct: number = 0
 ): RankedPick[] {
   const allCandidates = buildAllCandidatePicksForMatches(matches);
   const filteredCandidates = allCandidates.filter((c) => {
-    if (oddsPreference === "only_real" && !c.isRealOdd) return false;
+    if ((oddsPreference === "only_real" || oddsPreference === "best_value") && !c.isRealOdd) {
+      return false;
+    }
     if (c.odd < minLegOdd || c.odd > maxLegOdd) return false;
+    if (minValuePct > 0) {
+      if (!c.isRealOdd || c.valueEdgePct === null || c.valueEdgePct < minValuePct) {
+        return false;
+      }
+    }
     return true;
   });
 
-  filteredCandidates.sort((a, b) => {
+  const comparePicks = (a: RankedPick, b: RankedPick) => {
+    if (oddsPreference === "best_value") {
+      const va = a.valueEdgePct ?? -999;
+      const vb = b.valueEdgePct ?? -999;
+      if (vb !== va) return vb - va;
+    }
     if (oddsPreference === "prefer_real" && a.isRealOdd !== b.isRealOdd) {
       return a.isRealOdd ? -1 : 1;
     }
     if (b.prob !== a.prob) return b.prob - a.prob;
     return a.matchDate.localeCompare(b.matchDate);
-  });
+  };
+
+  filteredCandidates.sort(comparePicks);
 
   // Un singur pronostic per meci
   const seenFixtures = new Set<number>();
@@ -846,13 +861,7 @@ function buildRankedPicksForMatches(
     uniquePerMatch.push(item);
   }
 
-  uniquePerMatch.sort((a, b) => {
-    if (oddsPreference === "prefer_real" && a.isRealOdd !== b.isRealOdd) {
-      return a.isRealOdd ? -1 : 1;
-    }
-    if (b.prob !== a.prob) return b.prob - a.prob;
-    return a.matchDate.localeCompare(b.matchDate);
-  });
+  uniquePerMatch.sort(comparePicks);
 
   return uniquePerMatch;
 }
@@ -929,6 +938,7 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
   const [selectedLeague, setSelectedLeague] = useState("ALL");
   const [matchesDayFilter, setMatchesDayFilter] = useState<MatchesDayFilter>("ALL");
   const [onlyUpcoming, setOnlyUpcoming] = useState(true);
+  const [onlyValueMatches, setOnlyValueMatches] = useState(false);
   const [minProb, setMinProb] = useState<number>(0);
   const [selectedFixtureId, setSelectedFixtureId] = useState<number | null>(
     initialMatches[0]?.fixture_id ?? null
@@ -952,6 +962,7 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
   const [fixedMatchCount, setFixedMatchCount] = useState<number>(4);
   const [minLegOddInput, setMinLegOddInput] = useState<string>("");
   const [maxLegOddInput, setMaxLegOddInput] = useState<string>("");
+  const [minValuePct, setMinValuePct] = useState<number>(0);
   const [excludedFixtureIds, setExcludedFixtureIds] = useState<number[]>([]);
   const [ticketSeed, setTicketSeed] = useState<number>(0);
   const [copiedTicket, setCopiedTicket] = useState<boolean>(false);
@@ -959,6 +970,17 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
   const allowedMatches = useMemo(() => {
     return initialMatches.filter((m) => getCompetitionMeta(m) !== null);
   }, [initialMatches]);
+
+  const valueFixtureIds = useMemo(() => {
+    const allPicks = buildAllCandidatePicksForMatches(allowedMatches);
+    const set = new Set<number>();
+    for (const pick of allPicks) {
+      if (pick.isRealOdd && pick.valueEdgePct !== null && pick.valueEdgePct >= 3) {
+        set.add(pick.fixtureId);
+      }
+    }
+    return set;
+  }, [allowedMatches]);
 
   const availableDays = useMemo(() => {
     const set = new Set<string>([todayKey]);
@@ -996,18 +1018,31 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
       ticketDayMatches,
       ticketOddsPreference,
       parsedMinLegOdd,
-      parsedMaxLegOdd
+      parsedMaxLegOdd,
+      minValuePct
     );
-  }, [ticketDayMatches, ticketOddsPreference, parsedMinLegOdd, parsedMaxLegOdd]);
+  }, [ticketDayMatches, ticketOddsPreference, parsedMinLegOdd, parsedMaxLegOdd, minValuePct]);
 
   const ticketDayRealOnlyCount = useMemo(() => {
     return buildRankedPicksForMatches(
       ticketDayMatches,
       "only_real",
       parsedMinLegOdd,
-      parsedMaxLegOdd
+      parsedMaxLegOdd,
+      minValuePct
     ).length;
-  }, [ticketDayMatches, parsedMinLegOdd, parsedMaxLegOdd]);
+  }, [ticketDayMatches, parsedMinLegOdd, parsedMaxLegOdd, minValuePct]);
+
+  const ticketDayValueCount = useMemo(() => {
+    const threshold = minValuePct > 0 ? minValuePct : 3;
+    return buildRankedPicksForMatches(
+      ticketDayMatches,
+      "best_value",
+      parsedMinLegOdd,
+      parsedMaxLegOdd,
+      threshold
+    ).length;
+  }, [ticketDayMatches, parsedMinLegOdd, parsedMaxLegOdd, minValuePct]);
 
   const latestOddsUpdatedAt = useMemo(() => {
     let latest: string | null = null;
@@ -1113,6 +1148,9 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
       if (onlyUpcoming && !["NS", "TBD", "PST"].includes(m.status)) {
         return false;
       }
+      if (onlyValueMatches && !valueFixtureIds.has(m.fixture_id)) {
+        return false;
+      }
       if (selectedCountry !== "ALL" && meta.country !== selectedCountry) {
         return false;
       }
@@ -1146,6 +1184,8 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
     todayKey,
     tomorrowKey,
     onlyUpcoming,
+    onlyValueMatches,
+    valueFixtureIds,
     selectedCountry,
     selectedLeague,
     search,
@@ -1169,6 +1209,7 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
     setSelectedFixtureId(fixtureId);
     setActiveTab(tab);
     setOnlyUpcoming(false);
+    setOnlyValueMatches(false);
     setMatchesDayFilter("ALL");
     setActiveNav("matches");
   };
@@ -1186,7 +1227,7 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
         (pick, i) =>
           `${i + 1}. ${pick.matchLabel} | ${pick.marketLabel} (${pick.prob.toFixed(1)}%) @${pick.odd.toFixed(2)}${
             pick.isRealOdd ? ` [Real${pick.bookmakerName ? ` • ${pick.bookmakerName}` : ""}]` : " [Est.]"
-          }`
+          }${pick.valueEdgePct !== null && pick.valueEdgePct >= 3 ? ` (+${pick.valueEdgePct.toFixed(1)}% value)` : ""}`
       ),
     ];
     const text = lines.join("\n");
@@ -1484,15 +1525,24 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
                   />
                 </div>
 
-                <div className="flex items-end">
-                  <label className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl border border-slate-700 bg-[#070b12] px-3.5 py-2.5 text-sm text-slate-200 select-none">
+                <div className="flex flex-col justify-end gap-2">
+                  <label className="flex w-full cursor-pointer items-center gap-2 rounded-xl border border-slate-700 bg-[#070b12] px-3 py-1.5 text-xs text-slate-200 select-none">
                     <input
                       type="checkbox"
                       checked={onlyUpcoming}
                       onChange={(e) => setOnlyUpcoming(e.target.checked)}
-                      className="h-4 w-4 accent-emerald-400"
+                      className="h-3.5 w-3.5 accent-emerald-400"
                     />
                     Doar meciuri viitoare (NS)
+                  </label>
+                  <label className="flex w-full cursor-pointer items-center gap-2 rounded-xl border border-amber-500/30 bg-[#141008] px-3 py-1.5 text-xs text-amber-200 select-none">
+                    <input
+                      type="checkbox"
+                      checked={onlyValueMatches}
+                      onChange={(e) => setOnlyValueMatches(e.target.checked)}
+                      className="h-3.5 w-3.5 accent-amber-400"
+                    />
+                    Doar cu Value +3% ({valueFixtureIds.size})
                   </label>
                 </div>
               </div>
@@ -1525,6 +1575,7 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
                       const hScorePct = toNum(p?.h2h_goals_json?.home_scores_pct);
                       const aScorePct = toNum(p?.h2h_goals_json?.away_scores_pct);
                       const isSelected = selectedMatch?.fixture_id === m.fixture_id;
+                      const hasValue = valueFixtureIds.has(m.fixture_id);
 
                       return (
                         <button
@@ -1554,6 +1605,11 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
                               {m.away_team_name}
                             </div>
                             <div className="flex shrink-0 items-center gap-1">
+                              {hasValue && (
+                                <span className="rounded-md border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
+                                  Value
+                                </span>
+                              )}
                               <span className="rounded-md bg-slate-800/90 px-2 py-0.5 text-[11px] font-medium text-slate-300">
                                 {m.status}
                               </span>
@@ -2120,9 +2176,9 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
 
               <div>
                 <label className="mb-1.5 block text-xs font-medium text-slate-300">
-                  Sursă cote pe bilet
+                  Sursă &amp; ordonare cote
                 </label>
-                <div className="grid grid-cols-3 gap-2 text-xs">
+                <div className="grid grid-cols-2 gap-2 text-xs">
                   <button
                     type="button"
                     onClick={() => {
@@ -2154,6 +2210,20 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
                   <button
                     type="button"
                     onClick={() => {
+                      setTicketOddsPreference("best_value");
+                      setTicketSeed(0);
+                    }}
+                    className={`rounded-xl border px-2 py-2.5 font-bold transition ${
+                      ticketOddsPreference === "best_value"
+                        ? "border-amber-400 bg-amber-500/20 text-amber-300"
+                        : "border-slate-700 bg-[#070b12] text-slate-300 hover:border-slate-600"
+                    }`}
+                  >
+                    După Value max ({ticketDayValueCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
                       setTicketOddsPreference("all_by_prob");
                       setTicketSeed(0);
                     }}
@@ -2165,6 +2235,36 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
                   >
                     După % max
                   </button>
+                </div>
+              </div>
+
+              <div>
+                <div className="mb-1.5 flex items-center justify-between text-xs">
+                  <label className="font-medium text-slate-300">
+                    Filtru Value minim (cote reale)
+                  </label>
+                  <span className="font-bold text-amber-300">
+                    {minValuePct > 0 ? `+${minValuePct}%` : "Dezactivat"}
+                  </span>
+                </div>
+                <div className="grid grid-cols-4 gap-2 text-xs">
+                  {[0, 3, 5, 10].map((valThreshold) => (
+                    <button
+                      key={valThreshold}
+                      type="button"
+                      onClick={() => {
+                        setMinValuePct(valThreshold);
+                        setTicketSeed(0);
+                      }}
+                      className={`rounded-xl border py-2 font-bold transition ${
+                        minValuePct === valThreshold
+                          ? "border-amber-400 bg-amber-500/20 text-amber-300"
+                          : "border-slate-700 bg-[#070b12] text-slate-300 hover:border-slate-600"
+                      }`}
+                    >
+                      {valThreshold === 0 ? "Toate" : `+${valThreshold}%`}
+                    </button>
+                  ))}
                 </div>
               </div>
 
@@ -2325,7 +2425,13 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
               </div>
 
               <div className="rounded-xl border border-slate-800 bg-[#080d17] p-3.5 text-xs text-slate-400">
-                {ticketOddsPreference === "only_real" ? (
+                {ticketOddsPreference === "best_value" ? (
+                  <>
+                    Modul <strong>După Value max</strong> folosește doar cote reale și le
+                    ordonează descrescător după avantajul procentual față de cota casei (
+                    {ticketDayValueCount} selecții eligibile).
+                  </>
+                ) : ticketOddsPreference === "only_real" ? (
                   <>
                     Modul <strong>Doar reale</strong> folosește exclusiv meciurile care au cotă
                     reală salvată în baza de date ({ticketDayRealOnlyCount} meciuri disponibile în
@@ -2355,6 +2461,11 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
                     {generatedTicket.picks.length > 0 && (
                       <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] text-emerald-300">
                         {generatedTicket.realOddsCount}/{generatedTicket.picks.length} cote reale
+                      </span>
+                    )}
+                    {minValuePct > 0 && (
+                      <span className="rounded border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] text-amber-300">
+                        Value ≥ +{minValuePct}%
                       </span>
                     )}
                   </div>
@@ -2404,9 +2515,8 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
 
               {generatedTicket.picks.length === 0 ? (
                 <div className="rounded-xl border border-slate-800 bg-[#080d17] p-8 text-center text-sm text-slate-400">
-                  {ticketOddsPreference === "only_real"
-                    ? "Nu există încă meciuri cu cote reale salvate care să respecte filtrele alese pentru această zi."
-                    : "Nu există meciuri cu pronosticuri calculate care să respecte filtrele alese."}
+                  Nu există selecții care să respecte combinația actuală de filtre (sursă cote,
+                  prag Value și interval cotă) pentru ziua selectată.
                 </div>
               ) : (
                 <div className="space-y-2.5">
