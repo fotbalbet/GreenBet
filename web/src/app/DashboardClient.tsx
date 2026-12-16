@@ -4,14 +4,18 @@ import React, { useMemo, useState } from "react";
 import {
   ArrowUpRight,
   Calendar,
+  Check,
   ChevronRight,
+  Copy,
   Flame,
   Home,
   ListChecks,
   RefreshCw,
+  RotateCcw,
   Sparkles,
   Ticket,
   Trophy,
+  X as CloseIcon,
 } from "lucide-react";
 
 export interface PasserStat {
@@ -110,6 +114,7 @@ type NavSection = "home" | "matches" | "top15" | "tickets";
 type DetailTab = "overview" | "goals" | "corners" | "shots" | "cards" | "fouls" | "passers";
 type TicketMode = "target_odds" | "manual_odds" | "fixed_count";
 type TicketOddsPreference = "prefer_real" | "only_real" | "all_by_prob";
+type MatchesDayFilter = "ALL" | "TODAY" | "TOMORROW";
 
 interface RankedPick {
   id: string;
@@ -122,6 +127,8 @@ interface RankedPick {
   odd: number;
   isRealOdd: boolean;
   bookmakerName: string | null;
+  oddsUpdatedAt: string | null;
+  valueEdgePct: number | null;
   targetTab: DetailTab;
 }
 
@@ -269,7 +276,7 @@ const ALLOWED_LEAGUES_BY_ID: Record<number, CompetitionMeta> = {
   113: { country: "Suedia", label: "Allsvenskan" },
   115: { country: "Suedia", label: "Svenska Cupen" },
 
-  // Slovacia (1 ligă + cupe)
+  // Slovacia (1 ligă + cupă)
   332: { country: "Slovacia", label: "Niké Liga" },
   334: { country: "Slovacia", label: "Cupa Slovaciei" },
 };
@@ -292,6 +299,13 @@ function toLocalDateKey(d: Date): string {
   const m = String(d.getMonth() + 1).padStart(2, "0");
   const day = String(d.getDate()).padStart(2, "0");
   return `${y}-${m}-${day}`;
+}
+
+function getDateKeyFromIso(iso: string): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return toLocalDateKey(d);
 }
 
 function formatDateRo(iso: string): string {
@@ -336,16 +350,26 @@ function estimateOddFromProb(probPct: number): number {
   return Number(Math.max(1.05, Math.min(25, raw)).toFixed(2));
 }
 
+function parsePositiveOdd(raw: unknown): number | null {
+  if (raw === null || raw === undefined) return null;
+  const parsed = typeof raw === "string" ? Number(raw.replace(",", ".").trim()) : Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 1.0) return null;
+  return Number(parsed.toFixed(2));
+}
+
 function resolveMarketOdd(
   realOdds: RealOddsMap | null | undefined,
   oddsKey: string | undefined,
-  probPct: number
+  probPct: number,
+  fallbackKeys: string[] = []
 ): { odd: number; isRealOdd: boolean } {
-  if (realOdds && oddsKey) {
-    const raw = realOdds[oddsKey];
-    const parsed = typeof raw === "string" ? Number(raw.replace(",", ".").trim()) : Number(raw);
-    if (Number.isFinite(parsed) && parsed > 1.0) {
-      return { odd: Number(parsed.toFixed(2)), isRealOdd: true };
+  if (realOdds) {
+    const keysToTry = oddsKey ? [oddsKey, ...fallbackKeys] : fallbackKeys;
+    for (const k of keysToTry) {
+      const parsed = parsePositiveOdd(realOdds[k]);
+      if (parsed !== null) {
+        return { odd: parsed, isRealOdd: true };
+      }
     }
   }
   return { odd: estimateOddFromProb(probPct), isRealOdd: false };
@@ -355,6 +379,43 @@ function probBadgeClass(pct: number): string {
   if (pct >= 65) return "bg-emerald-500/20 text-emerald-300 border-emerald-500/40";
   if (pct >= 45) return "bg-sky-500/20 text-sky-300 border-sky-500/40";
   return "bg-amber-500/15 text-amber-200 border-amber-500/30";
+}
+
+function getFormOutcome(
+  item: H2HMatchItem,
+  perspectiveTeam?: string
+): { code: "V" | "E" | "Î"; cls: string } | null {
+  if (
+    item.home_goals === null ||
+    item.home_goals === undefined ||
+    item.away_goals === null ||
+    item.away_goals === undefined
+  ) {
+    return null;
+  }
+  const hg = Number(item.home_goals);
+  const ag = Number(item.away_goals);
+  if (!Number.isFinite(hg) || !Number.isFinite(ag)) return null;
+
+  const teamNorm = (perspectiveTeam ?? "").trim().toLowerCase();
+  const homeNorm = (item.home_team ?? "").trim().toLowerCase();
+  const awayNorm = (item.away_team ?? "").trim().toLowerCase();
+
+  let teamGoals = hg;
+  let oppGoals = ag;
+
+  if (teamNorm && awayNorm && teamNorm === awayNorm && teamNorm !== homeNorm) {
+    teamGoals = ag;
+    oppGoals = hg;
+  }
+
+  if (teamGoals > oppGoals) {
+    return { code: "V", cls: "border-emerald-500/40 bg-emerald-500/20 text-emerald-300" };
+  }
+  if (teamGoals < oppGoals) {
+    return { code: "Î", cls: "border-rose-500/40 bg-rose-500/20 text-rose-300" };
+  }
+  return { code: "E", cls: "border-amber-500/40 bg-amber-500/15 text-amber-300" };
 }
 
 function GreenBetLogo() {
@@ -397,9 +458,11 @@ function GreenBetLogo() {
 function TeamLastFiveColumn({
   title,
   matches,
+  perspectiveTeam,
 }: {
   title: string;
   matches: H2HMatchItem[];
+  perspectiveTeam?: string;
 }) {
   return (
     <div className="overflow-hidden rounded-xl border border-slate-800 bg-[#080d17]">
@@ -423,6 +486,7 @@ function TeamLastFiveColumn({
             const scoreText = hasScore
               ? `${item.home_goals} - ${item.away_goals}`
               : "vs";
+            const outcome = getFormOutcome(item, perspectiveTeam);
 
             return (
               <div
@@ -443,6 +507,13 @@ function TeamLastFiveColumn({
                 </div>
 
                 <div className="flex shrink-0 items-center gap-1">
+                  {outcome && (
+                    <span
+                      className={`rounded border px-1.5 py-0.5 text-[10px] font-extrabold ${outcome.cls}`}
+                    >
+                      {outcome.code}
+                    </span>
+                  )}
                   {item.gg && (
                     <span className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
                       GG
@@ -482,8 +553,16 @@ function LastFivePerTeamSubTeams({
       </div>
 
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-        <TeamLastFiveColumn title={`Gazde — ${homeName}`} matches={homeList} />
-        <TeamLastFiveColumn title={`Oaspeți — ${awayName}`} matches={awayList} />
+        <TeamLastFiveColumn
+          title={`Gazde — ${homeName}`}
+          matches={homeList}
+          perspectiveTeam={homeName}
+        />
+        <TeamLastFiveColumn
+          title={`Oaspeți — ${awayName}`}
+          matches={awayList}
+          perspectiveTeam={awayName}
+        />
       </div>
     </div>
   );
@@ -613,17 +692,35 @@ function buildAllCandidatePicksForMatches(matches: MatchRow[]): RankedPick[] {
     const leagueLabel = meta ? `${meta.country} • ${meta.label ?? m.league_name}` : m.league_name;
     const matchLabel = `${m.home_team_name} vs ${m.away_team_name}`;
     const bookmakerName = p.bookmaker_name ? String(p.bookmaker_name).trim() : null;
+    const oddsUpdatedAt = p.odds_updated_at ? String(p.odds_updated_at) : null;
+
+    const p1 = toNum(p.prob_1);
+    const px = toNum(p.prob_x);
+    const p2 = toNum(p.prob_2);
+    const ggPct = toNum(p.h2h_goals_json?.gg_pct);
+
+    const dc1xProb = p1 > 0 && px > 0 ? Math.min(99, Number((p1 + px).toFixed(1))) : 0;
+    const dcx2Prob = px > 0 && p2 > 0 ? Math.min(99, Number((px + p2).toFixed(1))) : 0;
+    const dc12Prob = p1 > 0 && p2 > 0 ? Math.min(99, Number((p1 + p2).toFixed(1))) : 0;
+    const ngProb = ggPct > 0 ? Math.max(1, Number((100 - ggPct).toFixed(1))) : 0;
 
     const pushMarket = (
       suffix: string,
       marketLabel: string,
       rawVal: number | string | null | undefined,
       targetTab: DetailTab,
-      oddsKey?: string
+      oddsKey?: string,
+      fallbackKeys: string[] = []
     ) => {
       const val = toNum(rawVal);
       if (val > 0 && val <= 100) {
-        const resolved = resolveMarketOdd(p.real_odds_json, oddsKey, val);
+        const resolved = resolveMarketOdd(p.real_odds_json, oddsKey, val, fallbackKeys);
+        const impliedPct = resolved.odd > 1 ? 100 / resolved.odd : 0;
+        const valueEdgePct =
+          resolved.isRealOdd && impliedPct > 0
+            ? Number((val - impliedPct).toFixed(1))
+            : null;
+
         candidates.push({
           id: `${m.fixture_id}-${suffix}`,
           fixtureId: m.fixture_id,
@@ -635,6 +732,8 @@ function buildAllCandidatePicksForMatches(matches: MatchRow[]): RankedPick[] {
           odd: resolved.odd,
           isRealOdd: resolved.isRealOdd,
           bookmakerName: resolved.isRealOdd ? bookmakerName : null,
+          oddsUpdatedAt: resolved.isRealOdd ? oddsUpdatedAt : null,
+          valueEdgePct,
           targetTab,
         });
       }
@@ -643,11 +742,25 @@ function buildAllCandidatePicksForMatches(matches: MatchRow[]): RankedPick[] {
     pushMarket("1", "1 (Victorie Gazde)", p.prob_1, "overview", "1");
     pushMarket("X", "X (Egal)", p.prob_x, "overview", "X");
     pushMarket("2", "2 (Victorie Oaspeți)", p.prob_2, "overview", "2");
+
+    if (dc1xProb >= 55) {
+      pushMarket("1X", "1X (Gazde sau Egal)", dc1xProb, "overview", "1X", ["home_draw", "1x"]);
+    }
+    if (dcx2Prob >= 55) {
+      pushMarket("X2", "X2 (Egal sau Oaspeți)", dcx2Prob, "overview", "X2", ["draw_away", "x2"]);
+    }
+    if (dc12Prob >= 65) {
+      pushMarket("12", "12 (Fără egal)", dc12Prob, "overview", "12", ["home_away", "12"]);
+    }
+
     pushMarket("o15", "Peste 1.5 Goluri", p.prob_over_15, "overview", "over_15");
     pushMarket("o25", "Peste 2.5 Goluri", p.prob_over_25, "overview", "over_25");
     pushMarket("o35", "Peste 3.5 Goluri", p.prob_over_35, "overview", "over_35");
 
     pushMarket("gg", "GG (Ambele marchează)", p.h2h_goals_json?.gg_pct, "goals", "gg");
+    if (ngProb >= 50) {
+      pushMarket("ng", "NG (Nu marchează ambele)", ngProb, "goals", "ng", ["btts_no"]);
+    }
     pushMarket(
       "hscore",
       `${m.home_team_name} marchează`,
@@ -705,13 +818,16 @@ function buildAllCandidatePicksForMatches(matches: MatchRow[]): RankedPick[] {
 
 function buildRankedPicksForMatches(
   matches: MatchRow[],
-  oddsPreference: TicketOddsPreference = "all_by_prob"
+  oddsPreference: TicketOddsPreference = "all_by_prob",
+  minLegOdd: number = 1.0,
+  maxLegOdd: number = 999
 ): RankedPick[] {
   const allCandidates = buildAllCandidatePicksForMatches(matches);
-  const filteredCandidates =
-    oddsPreference === "only_real"
-      ? allCandidates.filter((c) => c.isRealOdd)
-      : allCandidates;
+  const filteredCandidates = allCandidates.filter((c) => {
+    if (oddsPreference === "only_real" && !c.isRealOdd) return false;
+    if (c.odd < minLegOdd || c.odd > maxLegOdd) return false;
+    return true;
+  });
 
   filteredCandidates.sort((a, b) => {
     if (oddsPreference === "prefer_real" && a.isRealOdd !== b.isRealOdd) {
@@ -747,13 +863,15 @@ function generateTicketPicks(
   targetOddPreset: number,
   manualOddValue: number,
   fixedMatchCount: number,
-  shuffleSeed: number
+  shuffleSeed: number,
+  excludedFixtureIds: Set<number>
 ): { picks: RankedPick[]; totalOdd: number; realOddsCount: number; reachedGoal: boolean } {
-  if (dayPicks.length === 0) {
+  const eligible = dayPicks.filter((item) => !excludedFixtureIds.has(item.fixtureId));
+  if (eligible.length === 0) {
     return { picks: [], totalOdd: 0, realOddsCount: 0, reachedGoal: false };
   }
 
-  const ordered = [...dayPicks];
+  const ordered = [...eligible];
   if (shuffleSeed > 0) {
     const windowSize = Math.min(4, ordered.length);
     for (let i = 0; i < ordered.length - windowSize; i += windowSize) {
@@ -809,6 +927,7 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
   const [search, setSearch] = useState("");
   const [selectedCountry, setSelectedCountry] = useState("ALL");
   const [selectedLeague, setSelectedLeague] = useState("ALL");
+  const [matchesDayFilter, setMatchesDayFilter] = useState<MatchesDayFilter>("ALL");
   const [onlyUpcoming, setOnlyUpcoming] = useState(true);
   const [minProb, setMinProb] = useState<number>(0);
   const [selectedFixtureId, setSelectedFixtureId] = useState<number | null>(
@@ -818,6 +937,12 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
 
   // Stare pentru secțiunea Bilete
   const todayKey = useMemo(() => toLocalDateKey(new Date()), []);
+  const tomorrowKey = useMemo(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    return toLocalDateKey(d);
+  }, []);
+
   const [ticketDayKey, setTicketDayKey] = useState<string>(todayKey);
   const [ticketMode, setTicketMode] = useState<TicketMode>("target_odds");
   const [ticketOddsPreference, setTicketOddsPreference] =
@@ -825,7 +950,11 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
   const [targetOddPreset, setTargetOddPreset] = useState<number>(3);
   const [manualOddInput, setManualOddInput] = useState<string>("100");
   const [fixedMatchCount, setFixedMatchCount] = useState<number>(4);
+  const [minLegOddInput, setMinLegOddInput] = useState<string>("");
+  const [maxLegOddInput, setMaxLegOddInput] = useState<string>("");
+  const [excludedFixtureIds, setExcludedFixtureIds] = useState<number[]>([]);
   const [ticketSeed, setTicketSeed] = useState<number>(0);
+  const [copiedTicket, setCopiedTicket] = useState<boolean>(false);
 
   const allowedMatches = useMemo(() => {
     return initialMatches.filter((m) => getCompetitionMeta(m) !== null);
@@ -834,21 +963,14 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
   const availableDays = useMemo(() => {
     const set = new Set<string>([todayKey]);
     for (const m of allowedMatches) {
-      if (!m.match_date) continue;
-      const d = new Date(m.match_date);
-      if (!Number.isNaN(d.getTime())) {
-        set.add(toLocalDateKey(d));
-      }
+      const dk = getDateKeyFromIso(m.match_date);
+      if (dk) set.add(dk);
     }
     return Array.from(set).sort();
   }, [allowedMatches, todayKey]);
 
   const todayMatches = useMemo(() => {
-    return allowedMatches.filter((m) => {
-      if (!m.match_date) return false;
-      const d = new Date(m.match_date);
-      return !Number.isNaN(d.getTime()) && toLocalDateKey(d) === todayKey;
-    });
+    return allowedMatches.filter((m) => getDateKeyFromIso(m.match_date) === todayKey);
   }, [allowedMatches, todayKey]);
 
   const top15Today = useMemo(() => {
@@ -856,20 +978,53 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
   }, [todayMatches]);
 
   const ticketDayMatches = useMemo(() => {
-    return allowedMatches.filter((m) => {
-      if (!m.match_date) return false;
-      const d = new Date(m.match_date);
-      return !Number.isNaN(d.getTime()) && toLocalDateKey(d) === ticketDayKey;
-    });
+    return allowedMatches.filter((m) => getDateKeyFromIso(m.match_date) === ticketDayKey);
   }, [allowedMatches, ticketDayKey]);
 
+  const parsedMinLegOdd = useMemo(() => {
+    const n = Number(minLegOddInput.replace(",", ".").trim());
+    return Number.isFinite(n) && n > 1 ? n : 1.0;
+  }, [minLegOddInput]);
+
+  const parsedMaxLegOdd = useMemo(() => {
+    const n = Number(maxLegOddInput.replace(",", ".").trim());
+    return Number.isFinite(n) && n > 1 ? n : 999;
+  }, [maxLegOddInput]);
+
   const ticketDayRankedPicks = useMemo(() => {
-    return buildRankedPicksForMatches(ticketDayMatches, ticketOddsPreference);
-  }, [ticketDayMatches, ticketOddsPreference]);
+    return buildRankedPicksForMatches(
+      ticketDayMatches,
+      ticketOddsPreference,
+      parsedMinLegOdd,
+      parsedMaxLegOdd
+    );
+  }, [ticketDayMatches, ticketOddsPreference, parsedMinLegOdd, parsedMaxLegOdd]);
 
   const ticketDayRealOnlyCount = useMemo(() => {
-    return buildRankedPicksForMatches(ticketDayMatches, "only_real").length;
+    return buildRankedPicksForMatches(
+      ticketDayMatches,
+      "only_real",
+      parsedMinLegOdd,
+      parsedMaxLegOdd
+    ).length;
+  }, [ticketDayMatches, parsedMinLegOdd, parsedMaxLegOdd]);
+
+  const latestOddsUpdatedAt = useMemo(() => {
+    let latest: string | null = null;
+    let latestTime = 0;
+    for (const m of ticketDayMatches) {
+      const iso = m.prediction?.odds_updated_at;
+      if (!iso) continue;
+      const t = new Date(iso).getTime();
+      if (Number.isFinite(t) && t > latestTime) {
+        latestTime = t;
+        latest = iso;
+      }
+    }
+    return latest;
   }, [ticketDayMatches]);
+
+  const excludedSet = useMemo(() => new Set<number>(excludedFixtureIds), [excludedFixtureIds]);
 
   const generatedTicket = useMemo(() => {
     const manualNum = Number(manualOddInput.replace(",", "."));
@@ -879,7 +1034,8 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
       targetOddPreset,
       Number.isFinite(manualNum) && manualNum > 1 ? manualNum : 100,
       fixedMatchCount,
-      ticketSeed
+      ticketSeed,
+      excludedSet
     );
   }, [
     ticketDayRankedPicks,
@@ -888,6 +1044,7 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
     manualOddInput,
     fixedMatchCount,
     ticketSeed,
+    excludedSet,
   ]);
 
   const countries = useMemo(() => {
@@ -947,6 +1104,12 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
       const meta = getCompetitionMeta(m);
       if (!meta) return false;
 
+      if (matchesDayFilter === "TODAY" && getDateKeyFromIso(m.match_date) !== todayKey) {
+        return false;
+      }
+      if (matchesDayFilter === "TOMORROW" && getDateKeyFromIso(m.match_date) !== tomorrowKey) {
+        return false;
+      }
       if (onlyUpcoming && !["NS", "TBD", "PST"].includes(m.status)) {
         return false;
       }
@@ -977,7 +1140,17 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
       }
       return true;
     });
-  }, [allowedMatches, onlyUpcoming, selectedCountry, selectedLeague, search, minProb]);
+  }, [
+    allowedMatches,
+    matchesDayFilter,
+    todayKey,
+    tomorrowKey,
+    onlyUpcoming,
+    selectedCountry,
+    selectedLeague,
+    search,
+    minProb,
+  ]);
 
   const selectedMatch = useMemo(() => {
     return (
@@ -996,7 +1169,36 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
     setSelectedFixtureId(fixtureId);
     setActiveTab(tab);
     setOnlyUpcoming(false);
+    setMatchesDayFilter("ALL");
     setActiveNav("matches");
+  };
+
+  const handleExcludeFixture = (e: React.MouseEvent, fixtureId: number) => {
+    e.stopPropagation();
+    setExcludedFixtureIds((prev) => (prev.includes(fixtureId) ? prev : [...prev, fixtureId]));
+  };
+
+  const handleCopyTicket = async () => {
+    if (generatedTicket.picks.length === 0) return;
+    const lines = [
+      `GreenBet • Bilet (${formatDayLabelRo(ticketDayKey)}) — Cotă totală: @${generatedTicket.totalOdd.toFixed(2)}`,
+      ...generatedTicket.picks.map(
+        (pick, i) =>
+          `${i + 1}. ${pick.matchLabel} | ${pick.marketLabel} (${pick.prob.toFixed(1)}%) @${pick.odd.toFixed(2)}${
+            pick.isRealOdd ? ` [Real${pick.bookmakerName ? ` • ${pick.bookmakerName}` : ""}]` : " [Est.]"
+          }`
+      ),
+    ];
+    const text = lines.join("\n");
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        setCopiedTicket(true);
+        setTimeout(() => setCopiedTicket(false), 2000);
+      }
+    } catch {
+      // Ignorăm dacă clipboard-ul este blocat de browser
+    }
   };
 
   const navItems: { key: NavSection; label: string; icon: React.ReactNode; badge?: number }[] = [
@@ -1176,9 +1378,34 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
         {activeNav === "matches" && (
           <>
             <section className="mb-6 rounded-2xl border border-slate-800/90 bg-[#0c1220] p-4 sm:p-5">
-              <div className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-400">
-                <Trophy className="h-4 w-4" />
-                <span>Pasul 1 — Alege țara și competiția, apoi filtrează meciurile</span>
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-400">
+                <div className="flex items-center gap-2">
+                  <Trophy className="h-4 w-4" />
+                  <span>Pasul 1 — Alege ziua, țara și competiția, apoi filtrează meciurile</span>
+                </div>
+
+                <div className="flex items-center gap-1.5 text-[11px] normal-case">
+                  {(
+                    [
+                      ["ALL", "Toate zilele"],
+                      ["TODAY", "Astăzi"],
+                      ["TOMORROW", "Mâine"],
+                    ] as [MatchesDayFilter, string][]
+                  ).map(([dayKey, label]) => (
+                    <button
+                      key={dayKey}
+                      type="button"
+                      onClick={() => setMatchesDayFilter(dayKey)}
+                      className={`rounded-lg border px-2.5 py-1 font-bold transition ${
+                        matchesDayFilter === dayKey
+                          ? "border-emerald-400 bg-emerald-500/20 text-emerald-300"
+                          : "border-slate-700 bg-[#070b12] text-slate-300 hover:border-slate-600"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-5">
@@ -1534,23 +1761,58 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
 
                     <div className="bg-[#0c1220] p-5">
                       {activeTab === "overview" && (
-                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                          <div className="rounded-xl border border-slate-800 bg-[#080d17] p-3.5">
-                            <div className="text-xs text-slate-400">Peste 1.5 Goluri</div>
-                            <div className="mt-1 text-lg font-bold text-emerald-300">
-                              {toNum(pred?.prob_over_15).toFixed(1)}%
+                        <div className="space-y-4">
+                          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                            <div className="rounded-xl border border-slate-800 bg-[#080d17] p-3.5">
+                              <div className="text-xs text-slate-400">Peste 1.5 Goluri</div>
+                              <div className="mt-1 text-lg font-bold text-emerald-300">
+                                {toNum(pred?.prob_over_15).toFixed(1)}%
+                              </div>
+                            </div>
+                            <div className="rounded-xl border border-slate-800 bg-[#080d17] p-3.5">
+                              <div className="text-xs text-slate-400">Peste 2.5 Goluri</div>
+                              <div className="mt-1 text-lg font-bold text-sky-300">
+                                {toNum(pred?.prob_over_25).toFixed(1)}%
+                              </div>
+                            </div>
+                            <div className="rounded-xl border border-slate-800 bg-[#080d17] p-3.5">
+                              <div className="text-xs text-slate-400">Peste 3.5 Goluri</div>
+                              <div className="mt-1 text-lg font-bold text-amber-300">
+                                {toNum(pred?.prob_over_35).toFixed(1)}%
+                              </div>
                             </div>
                           </div>
-                          <div className="rounded-xl border border-slate-800 bg-[#080d17] p-3.5">
-                            <div className="text-xs text-slate-400">Peste 2.5 Goluri</div>
-                            <div className="mt-1 text-lg font-bold text-sky-300">
-                              {toNum(pred?.prob_over_25).toFixed(1)}%
+
+                          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                            <div className="rounded-xl border border-slate-800 bg-[#080d17] p-3.5">
+                              <div className="text-xs text-slate-400">Șansă dublă 1X</div>
+                              <div className="mt-1 text-base font-bold text-white">
+                                {Math.min(
+                                  99,
+                                  toNum(pred?.prob_1) + toNum(pred?.prob_x)
+                                ).toFixed(1)}
+                                %
+                              </div>
                             </div>
-                          </div>
-                          <div className="rounded-xl border border-slate-800 bg-[#080d17] p-3.5">
-                            <div className="text-xs text-slate-400">Peste 3.5 Goluri</div>
-                            <div className="mt-1 text-lg font-bold text-amber-300">
-                              {toNum(pred?.prob_over_35).toFixed(1)}%
+                            <div className="rounded-xl border border-slate-800 bg-[#080d17] p-3.5">
+                              <div className="text-xs text-slate-400">Șansă dublă X2</div>
+                              <div className="mt-1 text-base font-bold text-white">
+                                {Math.min(
+                                  99,
+                                  toNum(pred?.prob_x) + toNum(pred?.prob_2)
+                                ).toFixed(1)}
+                                %
+                              </div>
+                            </div>
+                            <div className="rounded-xl border border-slate-800 bg-[#080d17] p-3.5">
+                              <div className="text-xs text-slate-400">Șansă dublă 12</div>
+                              <div className="mt-1 text-base font-bold text-white">
+                                {Math.min(
+                                  99,
+                                  toNum(pred?.prob_1) + toNum(pred?.prob_2)
+                                ).toFixed(1)}
+                                %
+                              </div>
                             </div>
                           </div>
                         </div>
@@ -1576,9 +1838,16 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
                               </div>
                             </div>
                             <div className="rounded-xl border border-amber-500/25 bg-[#16120a] p-3.5">
-                              <div className="text-xs text-amber-200/80">GG (Ambele marchează)</div>
+                              <div className="text-xs text-amber-200/80">
+                                GG / NG (Ambele marchează)
+                              </div>
                               <div className="mt-1 text-lg font-bold text-amber-300">
-                                {toNum(pred?.h2h_goals_json?.gg_pct).toFixed(1)}%
+                                {toNum(pred?.h2h_goals_json?.gg_pct).toFixed(1)}% /{" "}
+                                {Math.max(
+                                  0,
+                                  100 - toNum(pred?.h2h_goals_json?.gg_pct)
+                                ).toFixed(1)}
+                                %
                               </div>
                             </div>
                           </div>
@@ -1814,9 +2083,16 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
         {activeNav === "tickets" && (
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
             <section className="space-y-4 rounded-2xl border border-slate-800 bg-[#0c1220] p-5 lg:col-span-5">
-              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-400">
-                <Sparkles className="h-4 w-4" />
-                <span>Setări Generator Bilet</span>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-400">
+                  <Sparkles className="h-4 w-4" />
+                  <span>Setări Generator Bilet</span>
+                </div>
+                {latestOddsUpdatedAt && (
+                  <span className="text-[11px] text-slate-400">
+                    Cote: {formatShortDateRo(latestOddsUpdatedAt)}
+                  </span>
+                )}
               </div>
 
               <div>
@@ -1827,6 +2103,7 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
                   value={ticketDayKey}
                   onChange={(e) => {
                     setTicketDayKey(e.target.value);
+                    setExcludedFixtureIds([]);
                     setTicketSeed(0);
                   }}
                   className="w-full rounded-xl border border-emerald-500/30 bg-[#070b12] px-3.5 py-2.5 text-sm font-medium text-white focus:border-emerald-400 focus:outline-none"
@@ -1991,14 +2268,61 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
                 </div>
               )}
 
-              <button
-                type="button"
-                onClick={() => setTicketSeed((s) => s + 1)}
-                className="flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-400 bg-emerald-500 px-4 py-2.5 text-sm font-extrabold text-slate-950 transition hover:bg-emerald-400"
-              >
-                <RefreshCw className="h-4 w-4" />
-                <span>Regenerează variantă bilet</span>
-              </button>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-300">
+                    Cotă min. selecție
+                  </label>
+                  <input
+                    type="number"
+                    min={1.01}
+                    max={50}
+                    step={0.05}
+                    value={minLegOddInput}
+                    onChange={(e) => setMinLegOddInput(e.target.value)}
+                    placeholder="Ex: 1.25"
+                    className="w-full rounded-xl border border-slate-700 bg-[#070b12] px-3 py-2 text-xs font-semibold text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-300">
+                    Cotă max. selecție
+                  </label>
+                  <input
+                    type="number"
+                    min={1.05}
+                    max={100}
+                    step={0.1}
+                    value={maxLegOddInput}
+                    onChange={(e) => setMaxLegOddInput(e.target.value)}
+                    placeholder="Ex: 2.50"
+                    className="w-full rounded-xl border border-slate-700 bg-[#070b12] px-3 py-2 text-xs font-semibold text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setTicketSeed((s) => s + 1)}
+                  className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-emerald-400 bg-emerald-500 px-4 py-2.5 text-sm font-extrabold text-slate-950 transition hover:bg-emerald-400"
+                >
+                  <RefreshCw className="h-4 w-4" />
+                  <span>Regenerează</span>
+                </button>
+
+                {excludedFixtureIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setExcludedFixtureIds([])}
+                    title="Resetează meciurile excluse"
+                    className="flex items-center gap-1.5 rounded-xl border border-slate-700 bg-[#070b12] px-3 py-2.5 text-xs font-bold text-slate-200 transition hover:border-emerald-500/40"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>({excludedFixtureIds.length})</span>
+                  </button>
+                )}
+              </div>
 
               <div className="rounded-xl border border-slate-800 bg-[#080d17] p-3.5 text-xs text-slate-400">
                 {ticketOddsPreference === "only_real" ? (
@@ -2039,7 +2363,27 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
                   </h2>
                 </div>
 
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-2.5">
+                  {generatedTicket.picks.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleCopyTicket}
+                      className="flex items-center gap-1.5 rounded-xl border border-slate-700 bg-[#080d17] px-3 py-2 text-xs font-bold text-slate-200 transition hover:border-emerald-400/50 hover:text-white"
+                    >
+                      {copiedTicket ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-emerald-400" />
+                          <span className="text-emerald-300">Copiat!</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5 text-emerald-300" />
+                          <span>Copiază</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+
                   <div className="rounded-xl border border-emerald-500/35 bg-emerald-950/50 px-3.5 py-2 text-right">
                     <div className="text-[10px] uppercase tracking-wider text-emerald-300/80">
                       Cotă totală
@@ -2061,17 +2405,24 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
               {generatedTicket.picks.length === 0 ? (
                 <div className="rounded-xl border border-slate-800 bg-[#080d17] p-8 text-center text-sm text-slate-400">
                   {ticketOddsPreference === "only_real"
-                    ? "Nu există încă meciuri cu cote reale salvate pentru ziua selectată. Comută pe «Preferă reale» sau rulează sincronizarea cotelor."
-                    : "Nu există meciuri cu pronosticuri calculate pentru ziua selectată."}
+                    ? "Nu există încă meciuri cu cote reale salvate care să respecte filtrele alese pentru această zi."
+                    : "Nu există meciuri cu pronosticuri calculate care să respecte filtrele alese."}
                 </div>
               ) : (
                 <div className="space-y-2.5">
                   {generatedTicket.picks.map((pick, idx) => (
-                    <button
+                    <div
                       key={pick.id}
-                      type="button"
                       onClick={() => openMatchInMatchesTab(pick.fixtureId, pick.targetTab)}
-                      className="flex w-full items-center justify-between gap-3 rounded-xl border border-slate-800 bg-[#080d17] p-3.5 text-left transition hover:border-emerald-400/50"
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          openMatchInMatchesTab(pick.fixtureId, pick.targetTab);
+                        }
+                      }}
+                      className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl border border-slate-800 bg-[#080d17] p-3.5 text-left transition hover:border-emerald-400/50"
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 text-xs text-slate-400">
@@ -2094,6 +2445,11 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
                               Est.
                             </span>
                           )}
+                          {pick.valueEdgePct !== null && pick.valueEdgePct >= 3 && (
+                            <span className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
+                              +{pick.valueEdgePct.toFixed(1)}% value
+                            </span>
+                          )}
                         </div>
                       </div>
 
@@ -2108,8 +2464,17 @@ export default function DashboardClient({ initialMatches }: { initialMatches: Ma
                         <span className="rounded-lg border border-slate-700 bg-[#0c1220] px-2.5 py-1 text-xs font-extrabold text-white">
                           @{pick.odd.toFixed(2)}
                         </span>
+                        <button
+                          type="button"
+                          onClick={(e) => handleExcludeFixture(e, pick.fixtureId)}
+                          title="Scoate meciul de pe bilet și înlocuiește"
+                          aria-label={`Scoate ${pick.matchLabel} de pe bilet`}
+                          className="rounded-lg border border-slate-800 bg-[#0c1220] p-1.5 text-slate-400 transition hover:border-rose-500/40 hover:bg-rose-950/40 hover:text-rose-300"
+                        >
+                          <CloseIcon className="h-3.5 w-3.5" />
+                        </button>
                       </div>
-                    </button>
+                    </div>
                   ))}
                 </div>
               )}
