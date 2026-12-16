@@ -12,6 +12,7 @@ import {
   Home,
   ListChecks,
   Lock,
+  MessageSquare,
   LogOut,
   Plus,
   RefreshCw,
@@ -22,6 +23,7 @@ import {
   Trophy,
   X as CloseIcon,
 } from "lucide-react";
+import ChatBox from "./ChatBox";
 
 export interface PasserStat {
   player_name: string;
@@ -129,7 +131,7 @@ export interface DailyPickItem {
 
 type PickValidationStatus = "won" | "lost" | "pending" | "no_stat";
 
-type NavSection = "home" | "matches" | "daily" | "top15" | "tickets";
+type NavSection = "home" | "matches" | "daily" | "top15" | "tickets" | "chat";
 type DetailTab = "overview" | "goals" | "corners" | "shots" | "cards" | "fouls" | "passers";
 type TicketMode = "target_odds" | "manual_odds" | "fixed_count";
 type TicketOddsPreference = "prefer_real" | "only_real" | "best_value" | "all_by_prob";
@@ -1748,7 +1750,8 @@ export default function DashboardClient({
       badge: top15Today.length,
     },
     { key: "tickets", label: "Bilete", icon: <Ticket className="h-4 w-4" /> },
-  ];
+    { key: "chat", label: "Chat", icon: <MessageSquare className="h-4 w-4" /> },
+];
 
   return (
     <div className="min-h-screen bg-[#070b12] text-slate-100">
@@ -3540,6 +3543,9 @@ export default function DashboardClient({
             </section>
           </div>
         )}
+
+        {/* SECȚIUNEA CHAT */}
+        {activeNav === "chat" && <ChatBox />}
       </div>
     </div>
   );
