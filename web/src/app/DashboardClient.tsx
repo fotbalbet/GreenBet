@@ -1061,57 +1061,6 @@ export default function DashboardClient({
   const [onlyUpcoming, setOnlyUpcoming] = useState(true);
   const [onlyValueMatches, setOnlyValueMatches] = useState(false);
   const [minProb, setMinProb] = useState<number>(0);
-
-  const [manualPickOverrides, setManualPickOverrides] = useState<
-    Record<string, ManualPickOverride>
-  >(() => {
-    if (typeof window === "undefined") return {};
-    try {
-      const raw = window.localStorage.getItem(MANUAL_PICK_OVERRIDES_STORAGE_KEY);
-      return raw ? (JSON.parse(raw) as Record<string, ManualPickOverride>) : {};
-    } catch {
-      return {};
-    }
-  });
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    try {
-      window.localStorage.setItem(
-        MANUAL_PICK_OVERRIDES_STORAGE_KEY,
-        JSON.stringify(manualPickOverrides)
-      );
-    } catch {
-      // ignoră erorile de storage
-    }
-  }, [manualPickOverrides]);
-
-  const setPickManualStatus = (overrideKey: string, nextStatus: ManualPickOverride) => {
-    setManualPickOverrides((prev) => {
-      if (nextStatus === "auto") {
-        const copy = { ...prev };
-        delete copy[overrideKey];
-        return copy;
-      }
-      return { ...prev, [overrideKey]: nextStatus };
-    });
-  };
-
-export default function DashboardClient({
-  initialMatches,
-  initialDailyPicks = [],
-}: {
-  initialMatches: MatchRow[];
-  initialDailyPicks?: DailyPickItem[];
-}) {
-  const [activeNav, setActiveNav] = useState<NavSection>("home");
-  const [search, setSearch] = useState("");
-  const [selectedCountry, setSelectedCountry] = useState("ALL");
-  const [selectedLeague, setSelectedLeague] = useState("ALL");
-  const [matchesDayFilter, setMatchesDayFilter] = useState<MatchesDayFilter>("ALL");
-  const [onlyUpcoming, setOnlyUpcoming] = useState(true);
-  const [onlyValueMatches, setOnlyValueMatches] = useState(false);
-  const [minProb, setMinProb] = useState<number>(0);
   const [selectedFixtureId, setSelectedFixtureId] = useState<number | null>(
     initialMatches[0]?.fixture_id ?? null
   );
@@ -1192,7 +1141,7 @@ export default function DashboardClient({
   const [manualOddInput, setManualOddInput] = useState<string>("100");
   const [fixedMatchCount, setFixedMatchCount] = useState<number>(4);
   const [minLegOddInput, setMinLegOddInput] = useState<string>("");
-  const [maxLegOddInput, setMaxLegOddInut] = useState<string>("");p
+  const [maxLegOddInput, setMaxLegOddInput] = useState<string>("");p
   const [minValuePct, setMinValuePct] = useState<number>(0);
   const [excludedFixtureIds, setExcludedFixtureIds] = useState<number[]>([]);
   const [ticketSeed, setTicketSeed] = useState<number>(0);
