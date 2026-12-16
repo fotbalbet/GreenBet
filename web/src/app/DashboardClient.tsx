@@ -2863,20 +2863,78 @@ if (onlyUpcoming && (!isUpcomingOrLiveStatus || !isWithinActiveWindow)) {
                       Piață / pronostic
                     </label>
                     <select
+                     <select
                       value={pickMarketChoice}
                       onChange={(e) => setPickMarketChoice(e.target.value)}
                       className="w-full rounded-xl border border-slate-700 bg-[#0c1220] px-3 py-2 text-xs font-semibold text-white focus:border-emerald-400 focus:outline-none sm:text-sm"
                     >
                       <option value="AUTO">Auto (% cel mai mare)</option>
-                      <option value="1">1 (Victorie Gazde)</option>
-                      <option value="X">X (Egal)</option>
-                      <option value="2">2 (Victorie Oaspeți)</option>
-                      <option value="1X">1X (Gazde sau Egal)</option>
-                      <option value="X2">X2 (Egal sau Oaspeți)</option>
-                      <option value="o15">Peste 1.5 Goluri</option>
-                      <option value="o25">Peste 2.5 Goluri</option>
-                      <option value="gg">GG (Ambele marchează)</option>
-                      <option value="ng">NG (Nu marchează ambele)</option>
+                      <optgroup label="Rezultat & Goluri">
+                        <option value="1">1 (Victorie Gazde)</option>
+                        <option value="X">X (Egal)</option>
+                        <option value="2">2 (Victorie Oaspeți)</option>
+                        <option value="1X">1X (Gazde sau Egal)</option>
+                        <option value="X2">X2 (Egal sau Oaspeți)</option>
+                        <option value="o15">Peste 1.5 Goluri</option>
+                        <option value="o25">Peste 2.5 Goluri</option>
+                        <option value="gg">GG (Ambele marchează)</option>
+                        <option value="ng">NG (Nu marchează ambele)</option>
+                      </optgroup>
+                      <optgroup label="Cornere">
+                        <option value="corners_meci_o65">Cornere meci • Peste 6.5</option>
+                        <option value="corners_meci_o75">Cornere meci • Peste 7.5</option>
+                        <option value="corners_meci_o85">Cornere meci • Peste 8.5</option>
+                        <option value="corners_meci_o95">Cornere meci • Peste 9.5</option>
+                        <option value="corners_meci_o105">Cornere meci • Peste 10.5</option>
+                        <option value="corners_meci_u85">Cornere meci • Sub 8.5</option>
+                        <option value="corners_meci_u95">Cornere meci • Sub 9.5</option>
+                        <option value="corners_meci_u105">Cornere meci • Sub 10.5</option>
+                        <option value="corners_echipa_home_o35">Cornere echipă (Gazde) • Peste 3.5</option>
+                        <option value="corners_echipa_home_o45">Cornere echipă (Gazde) • Peste 4.5</option>
+                        <option value="corners_echipa_home_o55">Cornere echipă (Gazde) • Peste 5.5</option>
+                        <option value="corners_echipa_away_o25">Cornere echipă (Oaspeți) • Peste 2.5</option>
+                        <option value="corners_echipa_away_o35">Cornere echipă (Oaspeți) • Peste 3.5</option>
+                        <option value="corners_echipa_away_o45">Cornere echipă (Oaspeți) • Peste 4.5</option>
+                        <option value="corners_repriza_1h_o35">Cornere repriză (R1) • Peste 3.5</option>
+                        <option value="corners_repriza_1h_o45">Cornere repriză (R1) • Peste 4.5</option>
+                        <option value="corners_repriza_2h_o45">Cornere repriză (R2) • Peste 4.5</option>
+                        <option value="corners_repriza_2h_o55">Cornere repriză (R2) • Peste 5.5</option>
+                      </optgroup>
+                      <optgroup label="Cartonașe">
+                        <option value="cards_meci_o25">Cartonașe meci • Peste 2.5</option>
+                        <option value="cards_meci_o35">Cartonașe meci • Peste 3.5</option>
+                        <option value="cards_meci_o45">Cartonașe meci • Peste 4.5</option>
+                        <option value="cards_echipa_home_o15">Cartonașe echipă (Gazde) • Peste 1.5</option>
+                        <option value="cards_echipa_away_o15">Cartonașe echipă (Oaspeți) • Peste 1.5</option>
+                        <option value="cards_repriza_1h_o15">Cartonașe repriză (R1) • Peste 1.5</option>
+                        <option value="cards_repriza_2h_o25">Cartonașe repriză (R2) • Peste 2.5</option>
+                      </optgroup>
+                      <optgroup label="Șuturi">
+                        <option value="shots_total_o185">Șuturi total • Peste 18.5</option>
+                        <option value="shots_total_o205">Șuturi total • Peste 20.5</option>
+                        <option value="shots_total_o225">Șuturi total • Peste 22.5</option>
+                        <option value="shots_total_o245">Șuturi total • Peste 24.5</option>
+                        <option value="shots_total_o265">Șuturi total • Peste 26.5</option>
+                        <option value="shots_echipa_home_o95">Șuturi echipă (Gazde) • Peste 9.5</option>
+                        <option value="shots_echipa_home_o115">Șuturi echipă (Gazde) • Peste 11.5</option>
+                        <option value="shots_echipa_home_o135">Șuturi echipă (Gazde) • Peste 13.5</option>
+                        <option value="shots_echipa_away_o85">Șuturi echipă (Oaspeți) • Peste 8.5</option>
+                        <option value="shots_echipa_away_o105">Șuturi echipă (Oaspeți) • Peste 10.5</option>
+                        <option value="shots_echipa_away_o125">Șuturi echipă (Oaspeți) • Peste 12.5</option>
+                      </optgroup>
+                      <optgroup label="Faulturi">
+                        <option value="fouls_total_o185">Faulturi total • Peste 18.5</option>
+                        <option value="fouls_total_o205">Faulturi total • Peste 20.5</option>
+                        <option value="fouls_total_o225">Faulturi total • Peste 22.5</option>
+                        <option value="fouls_total_o245">Faulturi total • Peste 24.5</option>
+                        <option value="fouls_total_o265">Faulturi total • Peste 26.5</option>
+                        <option value="fouls_echipa_home_o95">Faulturi echipă (Gazde) • Peste 9.5</option>
+                        <option value="fouls_echipa_home_o115">Faulturi echipă (Gazde) • Peste 11.5</option>
+                        <option value="fouls_echipa_home_o135">Faulturi echipă (Gazde) • Peste 13.5</option>
+                        <option value="fouls_echipa_away_o95">Faulturi echipă (Oaspeți) • Peste 9.5</option>
+                        <option value="fouls_echipa_away_o115">Faulturi echipă (Oaspeți) • Peste 11.5</option>
+                        <option value="fouls_echipa_away_o135">Faulturi echipă (Oaspeți) • Peste 13.5</option>
+                      </optgroup>
                     </select>
                   </div>
 
