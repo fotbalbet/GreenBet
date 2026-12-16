@@ -2862,7 +2862,6 @@ if (onlyUpcoming && (!isUpcomingOrLiveStatus || !isWithinActiveWindow)) {
                     <label className="mb-1 block text-xs font-medium text-slate-300">
                       Piață / pronostic
                     </label>
-                    <select
                      <select
                       value={pickMarketChoice}
                       onChange={(e) => setPickMarketChoice(e.target.value)}
