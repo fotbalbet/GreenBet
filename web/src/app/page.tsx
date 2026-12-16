@@ -28,15 +28,13 @@ export default async function HomePage() {
 
   const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
-  // Include ultimele 14 zile pentru validarea scorurilor și istoricul zilnic
-  const historyStart = new Date();
-  historyStart.setDate(historyStart.getDate() - 14);
-  historyStart.setHours(0, 0, 0, 0);
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
 
   const { data: fixturesData, error: fixErr } = await supabase
     .from("fixtures")
     .select("*")
-    .gte("match_date", historyStart.toISOString())
+    .gte("match_date", todayStart.toISOString())
     .order("match_date", { ascending: true })
     .limit(5000);
 
