@@ -14,6 +14,7 @@ API_FOOTBALL_MODE = os.environ.get("API_FOOTBALL_MODE", "direct").strip().lower(
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip()
 SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "").strip()
 DAYS_AHEAD = int(os.environ.get("DAYS_AHEAD", "6"))
+DAYS_BACK = int(os.environ.get("DAYS_BACK", "3"))
 SKIP_API_SYNC = os.environ.get("SKIP_API_SYNC", "false").strip().lower() in {
     "1",
     "true",
@@ -214,6 +215,38 @@ def parse_stat_int(stats_list: list[dict], stat_type: str) -> int:
     return 0
 
 
+def _build_fixture_row(item: dict, force_status: str | None = None) -> dict | None:
+    fix = item.get("fixture", {})
+    league = item.get("league", {})
+    teams = item.get("teams", {})
+    goals = item.get("goals", {})
+    halftime = item.get("score", {}).get("halftime", {})
+    fixture_id = fix.get("id")
+    league_id = league.get("id")
+    if not fixture_id:
+        return None
+    if league_id is not None and int(league_id) not in ALLOWED_LEAGUE_IDS:
+        return None
+
+    return {
+        "fixture_id": fixture_id,
+        "league_id": league_id,
+        "league_name": league.get("name"),
+        "season": league.get("season"),
+        "match_date": fix.get("date"),
+        "status": force_status or fix.get("status", {}).get("short"),
+        "referee": fix.get("referee"),
+        "home_team_id": teams.get("home", {}).get("id"),
+        "home_team_name": teams.get("home", {}).get("name"),
+        "away_team_id": teams.get("away", {}).get("id"),
+        "away_team_name": teams.get("away", {}).get("name"),
+        "home_goals": goals.get("home"),
+        "away_goals": goals.get("away"),
+        "goals_ht_home": halftime.get("home"),
+        "goals_ht_away": halftime.get("away"),
+    }
+
+
 def sync_upcoming_fixtures(supabase: Client):
     if not can_call_api():
         print("Se sare peste sincronizarea API a meciurilor noi (limită API sau SKIP_API_SYNC).", flush=True)
@@ -228,40 +261,42 @@ def sync_upcoming_fixtures(supabase: Client):
         rows = []
 
         for item in data.get("response", []):
-            fix = item.get("fixture", {})
-            league = item.get("league", {})
-            teams = item.get("teams", {})
-            goals = item.get("goals", {})
-            halftime = item.get("score", {}).get("halftime", {})
-            fixture_id = fix.get("id")
-            league_id = league.get("id")
-            if not fixture_id:
-                continue
-            if league_id is not None and int(league_id) not in ALLOWED_LEAGUE_IDS:
-                continue
-
-            rows.append({
-                "fixture_id": fixture_id,
-                "league_id": league_id,
-                "league_name": league.get("name"),
-                "season": league.get("season"),
-                "match_date": fix.get("date"),
-                "status": fix.get("status", {}).get("short"),
-                "referee": fix.get("referee"),
-                "home_team_id": teams.get("home", {}).get("id"),
-                "home_team_name": teams.get("home", {}).get("name"),
-                "away_team_id": teams.get("away", {}).get("id"),
-                "away_team_name": teams.get("away", {}).get("name"),
-                "home_goals": goals.get("home"),
-                "away_goals": goals.get("away"),
-                "goals_ht_home": halftime.get("home"),
-                "goals_ht_away": halftime.get("away"),
-            })
+            row = _build_fixture_row(item)
+            if row is not None:
+                rows.append(row)
 
         if rows:
             supabase.table("fixtures").upsert(rows, on_conflict="fixture_id").execute()
             print(
                 f"Sincronizate {len(rows)} meciuri (ligile permise) pentru data {target_date}.",
+                flush=True,
+            )
+
+
+def sync_recent_finished_fixtures(supabase: Client, days_back: int = DAYS_BACK):
+    if not can_call_api() or days_back <= 0:
+        return
+
+    today = datetime.now(timezone.utc).date()
+    for offset in range(1, days_back + 1):
+        if not can_call_api():
+            break
+        target_date = (today - timedelta(days=offset)).isoformat()
+        data = api_get("/fixtures", {"date": target_date})
+        rows = []
+
+        for item in data.get("response", []):
+            status = item.get("fixture", {}).get("status", {}).get("short")
+            if status not in FINISHED_STATUSES:
+                continue
+            row = _build_fixture_row(item, force_status=status)
+            if row is not None:
+                rows.append(row)
+
+        if rows:
+            supabase.table("fixtures").upsert(rows, on_conflict="fixture_id").execute()
+            print(
+                f"Actualizate {len(rows)} rezultate finale (FT/AET/PEN) pentru data {target_date}.",
                 flush=True,
             )
 
@@ -1080,7 +1115,7 @@ def flush_predictions_batch(supabase: Client, batch: list[dict]) -> int:
 
 def main():
     print(
-        f"=== START sync_and_calculate | ONLY_ODDS={ONLY_ODDS} | DAYS_AHEAD={DAYS_AHEAD} | MAX_RUN_SECONDS={MAX_RUN_SECONDS}s ===",
+        f"=== START sync_and_calculate | ONLY_ODDS={ONLY_ODDS} | DAYS_AHEAD={DAYS_AHEAD} | DAYS_BACK={DAYS_BACK} | MAX_RUN_SECONDS={MAX_RUN_SECONDS}s ===",
         flush=True,
     )
     if not SUPABASE_URL or not SUPABASE_KEY:
@@ -1090,6 +1125,7 @@ def main():
 
     if not ONLY_ODDS:
         sync_upcoming_fixtures(supabase)
+        sync_recent_finished_fixtures(supabase, days_back=DAYS_BACK)
 
     now_utc = datetime.now(timezone.utc)
     start_of_today_iso = datetime(
