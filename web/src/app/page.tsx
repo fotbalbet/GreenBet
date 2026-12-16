@@ -1,5 +1,9 @@
 import { createClient } from "@supabase/supabase-js";
-import DashboardClient, { MatchRow, PredictionData } from "./DashboardClient";
+import DashboardClient, {
+  DailyPickItem,
+  MatchRow,
+  PredictionData,
+} from "./DashboardClient";
 
 export const dynamic = "force-dynamic";
 
@@ -24,43 +28,71 @@ export default async function HomePage() {
 
   const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
-  const todayStart = new Date();
-  todayStart.setHours(0, 0, 0, 0);
-  
+  // Include ultimele 14 zile pentru validarea scorurilor și istoricul zilnic
+  const historyStart = new Date();
+  historyStart.setDate(historyStart.getDate() - 14);
+  historyStart.setHours(0, 0, 0, 0);
+
   const { data: fixturesData, error: fixErr } = await supabase
     .from("fixtures")
     .select("*")
-    .gte("match_date", todayStart.toISOString())
+    .gte("match_date", historyStart.toISOString())
     .order("match_date", { ascending: true })
-    .limit(3000);
+    .limit(5000);
 
   const fixtureIds = (fixturesData ?? [])
     .map((raw) => Number((raw as Record<string, unknown>).fixture_id))
     .filter((id) => Number.isFinite(id) && id > 0);
 
-  const { data: predsData, error: predErr } = fixtureIds.length
-    ? await supabase
-        .from("predictions")
-        .select("*")
-        .in("fixture_id", fixtureIds)
-        .limit(2000)
-    : { data: [], error: null };
+  // Chunking la .in("fixture_id", ...) pentru a evita limitele de URL/parametri la volume mari
+  const predsList: Record<string, unknown>[] = [];
+  let predErr: { message: string } | null = null;
+  const chunkSize = 250;
 
-  if (fixErr || predErr) {
+  for (let i = 0; i < fixtureIds.length; i += chunkSize) {
+    const chunk = fixtureIds.slice(i, i + chunkSize);
+    const { data: chunkData, error: chunkError } = await supabase
+      .from("predictions")
+      .select("*")
+      .in("fixture_id", chunk)
+      .limit(2000);
+
+    if (chunkError) {
+      predErr = { message: chunkError.message };
+      break;
+    }
+    if (Array.isArray(chunkData)) {
+      predsList.push(...(chunkData as Record<string, unknown>[]));
+    }
+  }
+
+  const { data: dailyPicksData, error: dailyErr } = await supabase
+    .from("daily_picks")
+    .select("*")
+    .order("pick_date", { ascending: false })
+    .order("sort_order", { ascending: true })
+    .order("id", { ascending: true })
+    .limit(1000);
+
+  if (fixErr || predErr || dailyErr) {
     return (
       <main className="mx-auto max-w-4xl px-4 py-12">
         <div className="rounded-xl border border-rose-500/30 bg-rose-950/30 p-6 text-rose-200">
           <h1 className="text-lg font-semibold">Eroare la citirea datelor din Supabase</h1>
-          <p className="mt-2 text-sm">{fixErr?.message || predErr?.message}</p>
+          <p className="mt-2 text-sm">
+            {fixErr?.message || predErr?.message || dailyErr?.message}
+          </p>
         </div>
       </main>
     );
   }
 
   const predMap = new Map<number, PredictionData>();
-  for (const p of predsData ?? []) {
-    const row = p as Record<string, unknown>;
-    predMap.set(Number(row.fixture_id), row as unknown as PredictionData);
+  for (const row of predsList) {
+    const fid = Number(row.fixture_id);
+    if (Number.isFinite(fid) && fid > 0) {
+      predMap.set(fid, row as unknown as PredictionData);
+    }
   }
 
   const matches: MatchRow[] = (fixturesData ?? []).map((raw) => {
@@ -78,11 +110,28 @@ export default async function HomePage() {
       home_team_name: typeof f.home_team_name === "string" ? f.home_team_name : "Gazde",
       away_team_id: f.away_team_id ? Number(f.away_team_id) : null,
       away_team_name: typeof f.away_team_name === "string" ? f.away_team_name : "Oaspeți",
-      home_goals: f.home_goals !== null && f.home_goals !== undefined ? Number(f.home_goals) : null,
-      away_goals: f.away_goals !== null && f.away_goals !== undefined ? Number(f.away_goals) : null,
+      home_goals:
+        f.home_goals !== null && f.home_goals !== undefined ? Number(f.home_goals) : null,
+      away_goals:
+        f.away_goals !== null && f.away_goals !== undefined ? Number(f.away_goals) : null,
       prediction: predMap.get(fixtureId) ?? null,
     };
   });
 
-  return <DashboardClient initialMatches={matches} />;
+  const initialDailyPicks: DailyPickItem[] = (dailyPicksData ?? []).map((raw) => {
+    const d = raw as Record<string, unknown>;
+    return {
+      id: d.id !== undefined ? Number(d.id) : undefined,
+      fixture_id: Number(d.fixture_id),
+      pick_date: typeof d.pick_date === "string" ? d.pick_date : "",
+      market_label: typeof d.market_label === "string" ? d.market_label : "",
+      prob: Number(d.prob ?? 0),
+      odd: Number(d.odd ?? 1),
+      is_real_odd: Boolean(d.is_real_odd),
+      bookmaker_name: typeof d.bookmaker_name === "string" ? d.bookmaker_name : null,
+      sort_order: Number(d.sort_order ?? 0),
+    };
+  });
+
+  return <DashboardClient initialMatches={matches} initialDailyPicks={initialDailyPicks} />;
 }
