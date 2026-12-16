@@ -1141,7 +1141,7 @@ export default function DashboardClient({
   const [manualOddInput, setManualOddInput] = useState<string>("100");
   const [fixedMatchCount, setFixedMatchCount] = useState<number>(4);
   const [minLegOddInput, setMinLegOddInput] = useState<string>("");
-  const [maxLegOddInput, setMaxLegOddInput] = useState<string>("");p
+  const [maxLegOddInput, setMaxLegOddInput] = useState<string>("");
   const [minValuePct, setMinValuePct] = useState<number>(0);
   const [excludedFixtureIds, setExcludedFixtureIds] = useState<number[]>([]);
   const [ticketSeed, setTicketSeed] = useState<number>(0);
