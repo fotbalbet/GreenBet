@@ -1079,6 +1079,7 @@ export default function DashboardClient({
   const [authPassword, setAuthPassword] = useState("");
   const [authLoading, setAuthLoading] = useState(false);
   const [authMessage, setAuthMessage] = useState<string | null>(null);
+  const [picksLoading, setPicksLoading] = useState<boolean>(false);
 
   // Stare pentru secțiunea Meciurile zilei
   const todayKey = useMemo(() => toLocalDateKey(new Date()), []);
@@ -1165,6 +1166,8 @@ export default function DashboardClient({
   useEffect(() => {
     if (!supabaseClient) return;
     let active = true;
+    setPicksLoading(true);
+
     supabaseClient
       .from("daily_picks")
       .select("*")
@@ -1172,7 +1175,9 @@ export default function DashboardClient({
       .order("sort_order", { ascending: true })
       .order("id", { ascending: true })
       .then(({ data, error }) => {
-        if (!active || error || !Array.isArray(data)) return;
+        if (!active) return;
+        if (error || !Array.isArray(data)) return;
+
         setDailyPicks(
           data.map((row) => ({
             id: row.id,
@@ -1186,7 +1191,11 @@ export default function DashboardClient({
             sort_order: Number(row.sort_order ?? 0),
           }))
         );
+      })
+      .finally(() => {
+        if (active) setPicksLoading(false);
       });
+
     return () => {
       active = false;
     };
@@ -1659,6 +1668,17 @@ export default function DashboardClient({
     const dc1x = p1 > 0 && px > 0 ? Math.min(99, Number((p1 + px).toFixed(1))) : 0;
     const dcx2 = px > 0 && p2 > 0 ? Math.min(99, Number((px + p2).toFixed(1))) : 0;
 
+    const calcComboProb = (dcProb: number, over25Prob: number) => {
+      const dc = Number.isFinite(dcProb) ? dcProb / 100 : 0;
+      const o25 = Number.isFinite(over25Prob) ? over25Prob / 100 : 0;
+      if (dc <= 0 || o25 <= 0) return 0;
+      const raw = Math.min(dc, o25) * 0.65 + dc * o25 * 0.35;
+      return Math.max(5, Math.min(95, Number((raw * 100).toFixed(1))));
+    };
+
+    const combo1x25 = calcComboProb(dc1x, o25);
+    const comboX225 = calcComboProb(dcx2, o25);
+
     const options: {
       key: string;
       label: string;
@@ -1675,6 +1695,20 @@ export default function DashboardClient({
       { key: "o25", label: "Peste 2.5 Goluri", prob: o25, oddsKey: "over_25" },
       { key: "gg", label: "GG (Ambele marchează)", prob: gg, oddsKey: "gg" },
       { key: "ng", label: "NG (Nu marchează ambele)", prob: ng, oddsKey: "ng", fallbackKeys: ["btts_no"] },
+      {
+        key: "combo_1x_o25",
+        label: "1X & 2+ Goluri",
+        prob: combo1x25,
+        oddsKey: "1x_over_25",
+        fallbackKeys: ["dc_1x_o25", "1x_25"],
+      },
+      {
+        key: "combo_x2_o25",
+        label: "X2 & 2+ Goluri",
+        prob: comboX225,
+        oddsKey: "x2_over_25",
+        fallbackKeys: ["dc_x2_o25", "x2_25"],
+      },
 
       // Cornere: meci (inclusiv Peste 6.5 și Peste 7.5), echipă, repriză
       { key: "corners_meci_o65", label: "Cornere meci • Peste 6.5", prob: 0, oddsKey: "corners_over_65" },
@@ -1718,6 +1752,16 @@ export default function DashboardClient({
       { key: "shots_echipa_away_o105", label: "Șuturi echipă (Oaspeți) • Peste 10.5", prob: 0 },
       { key: "shots_echipa_away_o125", label: "Șuturi echipă (Oaspeți) • Peste 12.5", prob: 0 },
 
+      // Șuturi pe poartă: total meci sau echipă
+      { key: "sot_total_o65", label: "Șuturi pe poartă total • Peste 6.5", prob: 0 },
+      { key: "sot_total_o75", label: "Șuturi pe poartă total • Peste 7.5", prob: 0 },
+      { key: "sot_total_o85", label: "Șuturi pe poartă total • Peste 8.5", prob: 0 },
+      { key: "sot_total_o95", label: "Șuturi pe poartă total • Peste 9.5", prob: 0 },
+      { key: "sot_echipa_home_o35", label: "Șuturi pe poartă (Gazde) • Peste 3.5", prob: 0 },
+      { key: "sot_echipa_home_o45", label: "Șuturi pe poartă (Gazde) • Peste 4.5", prob: 0 },
+      { key: "sot_echipa_away_o25", label: "Șuturi pe poartă (Oaspeți) • Peste 2.5", prob: 0 },
+      { key: "sot_echipa_away_o35", label: "Șuturi pe poartă (Oaspeți) • Peste 3.5", prob: 0 },
+
       // Faulturi: total meci sau echipă
       { key: "fouls_total_o185", label: "Faulturi total • Peste 18.5", prob: 0 },
       { key: "fouls_total_o205", label: "Faulturi total • Peste 20.5", prob: 0 },
@@ -1756,7 +1800,6 @@ export default function DashboardClient({
       sort_order: currentDayDailyPicks.length + 1,
     };
   };
-
   const handleAddDailyPick = async (e: React.FormEvent) => {
     e.preventDefault();
     setDailyStatusMsg(null);
@@ -1845,36 +1888,42 @@ export default function DashboardClient({
     );
   };
 
- const handleCopyDailyTicket = async () => {
-  if (dailyGeneratedTicket.picks.length === 0) return;
+ const handleCopyTicket = async () => {
+    if (generatedTicket.picks.length === 0) return;
 
-  const header = adminUser
-    ? `GreenBet • Bilet din Meciurile zilei (${formatDayLabelRo(dailyDateKey)}) — Cotă totală: @${dailyGeneratedTicket.totalOdd.toFixed(2)}`
-    : `GreenBet • Bilet din Meciurile zilei (${formatDayLabelRo(dailyDateKey)})`;
+    const header = adminUser
+      ? `GreenBet • Bilet (${formatDayLabelRo(ticketDayKey)}) — Cotă totală: @${generatedTicket.totalOdd.toFixed(2)}`
+      : `GreenBet • Bilet (${formatDayLabelRo(ticketDayKey)})`;
 
-  const lines = [
-    header,
-    ...dailyGeneratedTicket.picks.map((pick, i) => {
-      const base = `${i + 1}. ${pick.matchLabel} | ${pick.marketLabel} (${pick.prob.toFixed(1)}%)`;
-      if (!adminUser) return base;
+    const lines = [
+      header,
+      ...generatedTicket.picks.map((pick, i) => {
+        const base = `${i + 1}. ${pick.matchLabel} | ${pick.marketLabel} (${pick.prob.toFixed(1)}%)`;
+        if (!adminUser) return base;
 
-      const sourceTag = pick.isRealOdd
-        ? ` [Real${pick.bookmakerName ? ` • ${pick.bookmakerName}` : ""}]`
-        : " [Est.]";
-      return `${base} @${pick.odd.toFixed(2)}${sourceTag}`;
-    }),
-  ];
+        const sourceTag = pick.isRealOdd
+          ? ` [Real${pick.bookmakerName ? ` • ${pick.bookmakerName}` : ""}]`
+          : " [Est.]";
+        const valueTag =
+          pick.valueEdgePct !== null && pick.valueEdgePct >= 3
+            ? ` (+${pick.valueEdgePct.toFixed(1)}% value)`
+            : "";
 
-  try {
-    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(lines.join("\n"));
-      setCopiedDailyTicket(true);
-      setTimeout(() => setCopiedDailyTicket(false), 2000);
+        return `${base} @${pick.odd.toFixed(2)}${sourceTag}${valueTag}`;
+      }),
+    ];
+
+    const text = lines.join("\n");
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        setCopiedTicket(true);
+        setTimeout(() => setCopiedTicket(false), 2000);
+      }
+    } catch {
+      // Ignorăm dacă clipboard-ul este blocat de browser
     }
-  } catch {
-    // Ignorăm dacă clipboard-ul este blocat
-  }
-};
+  };
   const handleExcludeFixture = (e: React.MouseEvent, fixtureId: number) => {
     e.stopPropagation();
     setExcludedFixtureIds((prev) => (prev.includes(fixtureId) ? prev : [...prev, fixtureId]));
@@ -2938,6 +2987,10 @@ export default function DashboardClient({
                         <option value="gg">GG (Ambele marchează)</option>
                         <option value="ng">NG (Nu marchează ambele)</option>
                       </optgroup>
+                      <optgroup label="Combo (Șansă dublă + Goluri)">
+                        <option value="combo_1x_o25">1X &amp; 2+ Goluri</option>
+                        <option value="combo_x2_o25">X2 &amp; 2+ Goluri</option>
+                      </optgroup>
                       <optgroup label="Cornere">
                         <option value="corners_meci_o65">Cornere meci • Peste 6.5</option>
                         <option value="corners_meci_o75">Cornere meci • Peste 7.5</option>
@@ -2979,6 +3032,16 @@ export default function DashboardClient({
                         <option value="shots_echipa_away_o85">Șuturi echipă (Oaspeți) • Peste 8.5</option>
                         <option value="shots_echipa_away_o105">Șuturi echipă (Oaspeți) • Peste 10.5</option>
                         <option value="shots_echipa_away_o125">Șuturi echipă (Oaspeți) • Peste 12.5</option>
+                      </optgroup>
+                      <optgroup label="Șuturi pe poartă">
+                        <option value="sot_total_o65">Șuturi pe poartă total • Peste 6.5</option>
+                        <option value="sot_total_o75">Șuturi pe poartă total • Peste 7.5</option>
+                        <option value="sot_total_o85">Șuturi pe poartă total • Peste 8.5</option>
+                        <option value="sot_total_o95">Șuturi pe poartă total • Peste 9.5</option>
+                        <option value="sot_echipa_home_o35">Șuturi pe poartă (Gazde) • Peste 3.5</option>
+                        <option value="sot_echipa_home_o45">Șuturi pe poartă (Gazde) • Peste 4.5</option>
+                        <option value="sot_echipa_away_o25">Șuturi pe poartă (Oaspeți) • Peste 2.5</option>
+                        <option value="sot_echipa_away_o35">Șuturi pe poartă (Oaspeți) • Peste 3.5</option>
                       </optgroup>
                       <optgroup label="Faulturi">
                         <option value="fouls_total_o185">Faulturi total • Peste 18.5</option>
@@ -3036,13 +3099,17 @@ export default function DashboardClient({
                       return (
                         <div
                           key={pick.id}
-                          onClick={() => openMatchInMatchesTab(pick.fixtureId, "overview")}
+                          onClick={() => {
+                            openMatchInMatchesTab(pick.fixtureId, "overview");
+                            setMobileDetailFixtureId(pick.fixtureId);
+                          }}
                           role="button"
                           tabIndex={0}
                           onKeyDown={(e) => {
                             if (e.key === "Enter" || e.key === " ") {
                               e.preventDefault();
                               openMatchInMatchesTab(pick.fixtureId, "overview");
+                              setMobileDetailFixtureId(pick.fixtureId);
                             }
                           }}
                           className="flex cursor-pointer flex-col gap-2.5 rounded-xl border border-slate-800 bg-[#080d17] p-3.5 transition hover:border-emerald-400/50"
