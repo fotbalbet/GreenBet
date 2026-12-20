@@ -1269,7 +1269,7 @@ export default function DashboardClient({
         dp.is_real_odd && impliedPct > 0
           ? Number((dp.prob - impliedPct).toFixed(1))
           : null;
-     const evaluated = evaluateDailyPick(dp.market_label, m);
+      const evaluated = evaluateDailyPick(dp.market_label, m);
       const overrideKey = getPickOverrideKey(
         dp.id,
         dp.fixture_id,
@@ -1279,6 +1279,20 @@ export default function DashboardClient({
       const manualOverride = manualPickOverrides[overrideKey] ?? "auto";
       const resolvedStatus: PickValidationStatus =
         manualOverride === "auto" ? evaluated.status : manualOverride;
+      const probNum = toNum(dp.prob);
+
+      const analysisText = buildRuleBasedAnalysis({
+        marketLabel: dp.market_label,
+        prob: probNum,
+        valueEdgePct,
+        isRealOdd: Boolean(dp.is_real_odd),
+        bookmakerName: dp.is_real_odd ? dp.bookmaker_name : null,
+        adminUser,
+        validationStatus: resolvedStatus,
+        homeTeam: m?.home_team_name ?? null,
+        awayTeam: m?.away_team_name ?? null,
+        isHomeTeam: true,
+      });
 
       return {
         id: `daily-${dp.id ?? index}-${dp.fixture_id}-${dp.market_label}`,
@@ -1287,8 +1301,8 @@ export default function DashboardClient({
         leagueLabel,
         matchDate,
         marketLabel: dp.market_label,
-        prob: toNum(dp.prob),
-        odd: toNum(dp.odd) > 1 ? toNum(dp.odd) : estimateOddFromProb(toNum(dp.prob)),
+        prob: probNum,
+        odd: dp.odd > 1 ? dp.odd : estimateOddFromProb(probNum),
         isRealOdd: Boolean(dp.is_real_odd),
         bookmakerName: dp.is_real_odd ? dp.bookmaker_name : null,
         oddsUpdatedAt: m?.prediction?.odds_updated_at ?? null,
@@ -1296,9 +1310,10 @@ export default function DashboardClient({
         targetTab: "overview",
         validationStatus: resolvedStatus,
         scoreLabel: evaluated.scoreLabel,
+        analysisText,
       };
     });
-  }, [currentDayDailyPicks, matchByFixtureId, manualPickOverrides]);
+  }, [currentDayDailyPicks, matchByFixtureId, manualPickOverrides, adminUser]);
 
   const dailyValidationSummary = useMemo(() => {
     let won = 0;
@@ -3192,6 +3207,13 @@ export default function DashboardClient({
                               )}
                             </div>
                           </div>
+
+                          {/* Rând 3.5: Analiza fact-based */}
+                          {pick.analysisText && (
+                            <p className="rounded-lg border border-slate-800/80 bg-[#0c1220]/80 px-2.5 py-2 text-xs leading-relaxed text-slate-300">
+                              {pick.analysisText}
+                            </p>
+                          )}
 
                           {/* Rând 4: Controale manuale & ștergere doar pentru admin */}
                           {adminUser && rawRow && (
