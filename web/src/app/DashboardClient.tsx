@@ -1486,6 +1486,30 @@ export default function DashboardClient({
     return Array.from(map.values()).sort((a, b) => a.label.localeCompare(b.label, "ro"));
   }, [allowedMatches, selectedCountry]);
 
+  const getBestMatchProb = (m: MatchRow): number => {
+    const p = m.prediction;
+    if (!p) return 0;
+    const p1 = toNum(p.prob_1);
+    const px = toNum(p.prob_x);
+    const p2 = toNum(p.prob_2);
+    const dc1x = p1 > 0 && px > 0 ? Math.min(99, p1 + px) : 0;
+    const dcx2 = px > 0 && p2 > 0 ? Math.min(99, px + p2) : 0;
+    const gg = toNum(p.h2h_goals_json?.gg_pct);
+    const ng = gg > 0 ? Math.max(1, 100 - gg) : 0;
+    return Math.max(
+      p1,
+      px,
+      p2,
+      dc1x,
+      dcx2,
+      toNum(p.prob_over_15),
+      toNum(p.prob_over_25),
+      toNum(p.prob_over_35),
+      gg,
+      ng
+    );
+  };
+
   const filteredMatches = useMemo(() => {
     const q = search.trim().toLowerCase();
     return allowedMatches.filter((m) => {
@@ -1498,27 +1522,27 @@ export default function DashboardClient({
       if (matchesDayFilter === "TOMORROW" && getDateKeyFromIso(m.match_date) !== tomorrowKey) {
         return false;
       }
-    const UPCOMING_OR_LIVE_STATUSES = [
-  "NS",
-  "TBD",
-  "1H",
-  "HT",
-  "2H",
-  "ET",
-  "BT",
-  "P",
-  "LIVE",
-];
+      const UPCOMING_OR_LIVE_STATUSES = [
+        "NS",
+        "TBD",
+        "1H",
+        "HT",
+        "2H",
+        "ET",
+        "BT",
+        "P",
+        "LIVE",
+      ];
 
-const isUpcomingOrLiveStatus = UPCOMING_OR_LIVE_STATUSES.includes(m.status);
-const matchTime = new Date(m.match_date).getTime();
-// Marjă de ~4 ore în urmă pentru meciurile începute / în desfășurare
-const isWithinActiveWindow =
-  Number.isFinite(matchTime) && matchTime >= Date.now() - 4 * 60 * 60 * 1000;
+      const isUpcomingOrLiveStatus = UPCOMING_OR_LIVE_STATUSES.includes(m.status);
+      const matchTime = new Date(m.match_date).getTime();
+      // Marjă de ~4 ore în urmă pentru meciurile începute / în desfășurare
+      const isWithinActiveWindow =
+        Number.isFinite(matchTime) && matchTime >= Date.now() - 4 * 60 * 60 * 1000;
 
-if (onlyUpcoming && (!isUpcomingOrLiveStatus || !isWithinActiveWindow)) {
-  return false;
-}
+      if (onlyUpcoming && (!isUpcomingOrLiveStatus || !isWithinActiveWindow)) {
+        return false;
+      }
       if (onlyValueMatches && !valueFixtureIds.has(m.fixture_id)) {
         return false;
       }
@@ -1534,18 +1558,8 @@ if (onlyUpcoming && (!isUpcomingOrLiveStatus || !isWithinActiveWindow)) {
           `${m.home_team_name} ${m.away_team_name} ${m.league_name} ${meta.country}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
-      if (minProb > 0) {
-        const p = m.prediction;
-        if (!p) return false;
-        const maxMarket = Math.max(
-          toNum(p.prob_1),
-          toNum(p.prob_x),
-          toNum(p.prob_2),
-          toNum(p.prob_over_15),
-          toNum(p.prob_over_25),
-          toNum(p.prob_over_35)
-        );
-        if (maxMarket < minProb) return false;
+      if (minProb > 0 && getBestMatchProb(m) < minProb) {
+        return false;
       }
       return true;
     });
@@ -1563,14 +1577,35 @@ if (onlyUpcoming && (!isUpcomingOrLiveStatus || !isWithinActiveWindow)) {
     minProb,
   ]);
 
+  const [matchesSort, setMatchesSort] = useState<"prob_desc" | "date_asc" | "date_desc">("prob_desc");
+
+  const sortedMatches = useMemo(() => {
+    const list = [...filteredMatches];
+    if (matchesSort === "prob_desc") {
+      return list.sort((a, b) => {
+        const diff = getBestMatchProb(b) - getBestMatchProb(a);
+        if (Math.abs(diff) > 0.05) return diff;
+        return new Date(a.match_date).getTime() - new Date(b.match_date).getTime();
+      });
+    }
+    if (matchesSort === "date_desc") {
+      return list.sort(
+        (a, b) => new Date(b.match_date).getTime() - new Date(a.match_date).getTime()
+      );
+    }
+    return list.sort(
+      (a, b) => new Date(a.match_date).getTime() - new Date(b.match_date).getTime()
+    );
+  }, [filteredMatches, matchesSort]);
+
   const selectedMatch = useMemo(() => {
     return (
-      filteredMatches.find((m) => m.fixture_id === selectedFixtureId) ??
+      sortedMatches.find((m) => m.fixture_id === selectedFixtureId) ??
       allowedMatches.find((m) => m.fixture_id === selectedFixtureId) ??
-      filteredMatches[0] ??
+      sortedMatches[0] ??
       null
     );
-  }, [filteredMatches, allowedMatches, selectedFixtureId]);
+  }, [sortedMatches, allowedMatches, selectedFixtureId]);
 
   const pred = selectedMatch?.prediction ?? null;
   const halves = pred?.halves_goals_json ?? null;
@@ -1810,28 +1845,36 @@ if (onlyUpcoming && (!isUpcomingOrLiveStatus || !isWithinActiveWindow)) {
     );
   };
 
-  const handleCopyDailyTicket = async () => {
-    if (dailyGeneratedTicket.picks.length === 0) return;
-    const lines = [
-      `GreenBet • Bilet din Meciurile zilei (${formatDayLabelRo(dailyDateKey)}) — Cotă totală: @${dailyGeneratedTicket.totalOdd.toFixed(2)}`,
-      ...dailyGeneratedTicket.picks.map(
-        (pick, i) =>
-          `${i + 1}. ${pick.matchLabel} | ${pick.marketLabel} (${pick.prob.toFixed(1)}%) @${pick.odd.toFixed(2)}${
-            pick.isRealOdd ? ` [Real${pick.bookmakerName ? ` • ${pick.bookmakerName}` : ""}]` : " [Est.]"
-          }`
-      ),
-    ];
-    try {
-      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(lines.join("\n"));
-        setCopiedDailyTicket(true);
-        setTimeout(() => setCopiedDailyTicket(false), 2000);
-      }
-    } catch {
-      // Ignorăm dacă clipboard-ul este blocat
-    }
-  };
+ const handleCopyDailyTicket = async () => {
+  if (dailyGeneratedTicket.picks.length === 0) return;
 
+  const header = adminUser
+    ? `GreenBet • Bilet din Meciurile zilei (${formatDayLabelRo(dailyDateKey)}) — Cotă totală: @${dailyGeneratedTicket.totalOdd.toFixed(2)}`
+    : `GreenBet • Bilet din Meciurile zilei (${formatDayLabelRo(dailyDateKey)})`;
+
+  const lines = [
+    header,
+    ...dailyGeneratedTicket.picks.map((pick, i) => {
+      const base = `${i + 1}. ${pick.matchLabel} | ${pick.marketLabel} (${pick.prob.toFixed(1)}%)`;
+      if (!adminUser) return base;
+
+      const sourceTag = pick.isRealOdd
+        ? ` [Real${pick.bookmakerName ? ` • ${pick.bookmakerName}` : ""}]`
+        : " [Est.]";
+      return `${base} @${pick.odd.toFixed(2)}${sourceTag}`;
+    }),
+  ];
+
+  try {
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(lines.join("\n"));
+      setCopiedDailyTicket(true);
+      setTimeout(() => setCopiedDailyTicket(false), 2000);
+    }
+  } catch {
+    // Ignorăm dacă clipboard-ul este blocat
+  }
+};
   const handleExcludeFixture = (e: React.MouseEvent, fixtureId: number) => {
     e.stopPropagation();
     setExcludedFixtureIds((prev) => (prev.includes(fixtureId) ? prev : [...prev, fixtureId]));
@@ -2175,20 +2218,36 @@ if (onlyUpcoming && (!isUpcomingOrLiveStatus || !isWithinActiveWindow)) {
 
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
               <div className="space-y-2.5 lg:col-span-5">
-                <div className="mb-1 flex items-center justify-between px-1 text-xs text-slate-400">
+                <div className="mb-1 flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-slate-400">
                   <span className="font-semibold uppercase tracking-wider text-slate-300">
                     Pasul 2 — Selectează un meci
                   </span>
-                  <span>{filteredMatches.length} disponibile</span>
+                  <div className="flex items-center gap-2">
+                    <select
+                      value={matchesSort}
+                      onChange={(e) =>
+                        setMatchesSort(
+                          e.target.value as "prob_desc" | "date_asc" | "date_desc"
+                        )
+                      }
+                      aria-label="Sortează meciurile"
+                      className="rounded-lg border border-slate-700 bg-[#080d17] px-2.5 py-1 text-[11px] font-bold text-slate-200 focus:border-emerald-400/60 focus:outline-none"
+                    >
+                      <option value="prob_desc">Pronostic (desc.)</option>
+                      <option value="date_asc">Ora (cresc.)</option>
+                      <option value="date_desc">Ora (desc.)</option>
+                    </select>
+                    <span>{sortedMatches.length} disponibile</span>
+                  </div>
                 </div>
 
                 <div className="max-h-[780px] space-y-2.5 overflow-y-auto pr-1">
-                  {filteredMatches.length === 0 ? (
+                  {sortedMatches.length === 0 ? (
                     <div className="rounded-2xl border border-slate-800 bg-[#0c1220] p-6 text-center text-sm text-slate-400">
                       Niciun meci nu corespunde filtrelor selectate.
                     </div>
                   ) : (
-                    filteredMatches.map((m) => {
+                    sortedMatches.map((m) => {
                       const meta = getCompetitionMeta(m);
                       const displayLeague = meta?.label ?? m.league_name;
                       const p = m.prediction;
@@ -2959,7 +3018,7 @@ if (onlyUpcoming && (!isUpcomingOrLiveStatus || !isWithinActiveWindow)) {
               <section className="space-y-2.5 rounded-2xl border border-slate-800 bg-[#0c1220] p-5 lg:col-span-6">
                 <div className="mb-2 flex items-center justify-between">
                   <h3 className="text-sm font-extrabold uppercase tracking-wider text-emerald-300">
-                    Meciuri alese ({dailyRankedPicks.length})
+                  Meciuri alese ({dailyRankedPicks.length})
                   </h3>
                   <span className="text-xs text-slate-400">
                     Click pe meci pentru detalii
@@ -2986,7 +3045,7 @@ if (onlyUpcoming && (!isUpcomingOrLiveStatus || !isWithinActiveWindow)) {
                               openMatchInMatchesTab(pick.fixtureId, "overview");
                             }
                           }}
-                          className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-slate-800 bg-[#080d17] p-3.5 transition hover:border-emerald-400/50"
+                          className="flex cursor-pointer flex-col gap-3 rounded-xl border border-slate-800 bg-[#080d17] p-3.5 transition hover:border-emerald-400/50 sm:flex-row sm:items-center sm:justify-between"
                         >
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
@@ -3018,15 +3077,17 @@ if (onlyUpcoming && (!isUpcomingOrLiveStatus || !isWithinActiveWindow)) {
                             </div>
                             <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs font-semibold text-sky-300">
                               <span>{pick.marketLabel}</span>
-                              <span className="rounded border border-slate-700 bg-slate-800/80 px-1.5 py-0.5 text-[10px] text-slate-300">
-                                {pick.isRealOdd
-                                  ? `Real${pick.bookmakerName ? ` • ${pick.bookmakerName}` : ""}`
-                                  : "Est."}
-                              </span>
+                              {adminUser && (
+                                <span className="rounded border border-slate-700 bg-slate-800/80 px-1.5 py-0.5 text-[10px] text-slate-300">
+                                  {pick.isRealOdd
+                                    ? `Real${pick.bookmakerName ? ` • ${pick.bookmakerName}` : ""}`
+                                    : "Est."}
+                                </span>
+                              )}
                             </div>
                           </div>
 
-                          <div className="flex shrink-0 items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2 sm:shrink-0 sm:justify-end">
                             <span
                               className={`rounded-lg border px-2.5 py-1 text-xs font-extrabold ${probBadgeClass(
                                 pick.prob
@@ -3034,13 +3095,15 @@ if (onlyUpcoming && (!isUpcomingOrLiveStatus || !isWithinActiveWindow)) {
                             >
                               {pick.prob.toFixed(1)}%
                             </span>
-                           <span className="rounded-lg border border-slate-700 bg-[#0c1220] px-2.5 py-1 text-xs font-extrabold text-white">
-                              @{pick.odd.toFixed(2)}
-                            </span>
+                            {adminUser && (
+                              <span className="rounded-lg border border-slate-700 bg-[#0c1220] px-2.5 py-1 text-xs font-extrabold text-white">
+                                @{pick.odd.toFixed(2)}
+                              </span>
+                            )}
                             {rawRow && (
                               <div
                                 onClick={(e) => e.stopPropagation()}
-                                className="flex items-center gap-1 rounded-lg border border-slate-800 bg-[#0c1220] p-1 text-[10px] font-bold"
+                                className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-800 bg-[#0c1220] p-1 text-[10px] font-bold"
                               >
                                 {(
                                   [
@@ -3130,16 +3193,18 @@ if (onlyUpcoming && (!isUpcomingOrLiveStatus || !isWithinActiveWindow)) {
                       </button>
                     )}
 
-                    <div className="rounded-xl border border-emerald-500/35 bg-emerald-950/50 px-3.5 py-2 text-right">
-                      <div className="text-[10px] uppercase tracking-wider text-emerald-300/80">
-                        Cotă totală
+                    {adminUser && (
+                      <div className="rounded-xl border border-emerald-500/35 bg-emerald-950/50 px-3.5 py-2 text-right">
+                        <div className="text-[10px] uppercase tracking-wider text-emerald-300/80">
+                          Cotă totală
+                        </div>
+                        <div className="text-lg font-extrabold text-emerald-300">
+                          {dailyGeneratedTicket.totalOdd > 0
+                            ? dailyGeneratedTicket.totalOdd.toFixed(2)
+                            : "-"}
+                        </div>
                       </div>
-                      <div className="text-lg font-extrabold text-emerald-300">
-                        {dailyGeneratedTicket.totalOdd > 0
-                          ? dailyGeneratedTicket.totalOdd.toFixed(2)
-                          : "-"}
-                      </div>
-                    </div>
+                    )}
                   </div>
                 </div>
 
@@ -3673,18 +3738,20 @@ if (onlyUpcoming && (!isUpcomingOrLiveStatus || !isWithinActiveWindow)) {
                     </button>
                   )}
 
-                  <div className="rounded-xl border border-emerald-500/35 bg-emerald-950/50 px-3.5 py-2 text-right">
-                    <div className="text-[10px] uppercase tracking-wider text-emerald-300/80">
-                      Cotă totală
+                  {adminUser && (
+                    <div className="rounded-xl border border-emerald-500/35 bg-emerald-950/50 px-3.5 py-2 text-right">
+                      <div className="text-[10px] uppercase tracking-wider text-emerald-300/80">
+                        Cotă totală
+                      </div>
+                      <div className="text-lg font-extrabold text-emerald-300">
+                        {generatedTicket.totalOdd > 0 ? generatedTicket.totalOdd.toFixed(2) : "-"}
+                      </div>
                     </div>
-                    <div className="text-lg font-extrabold text-emerald-300">
-                      {generatedTicket.totalOdd > 0 ? generatedTicket.totalOdd.toFixed(2) : "-"}
-                    </div>
-                  </div>
+                  )}
                 </div>
               </div>
 
-              {!generatedTicket.reachedGoal && generatedTicket.picks.length > 0 && (
+              {adminUser && !generatedTicket.reachedGoal && generatedTicket.picks.length > 0 && (
                 <div className="mb-4 rounded-xl border border-amber-500/30 bg-amber-950/30 px-4 py-2.5 text-xs text-amber-200">
                   S-au inclus toate selecțiile disponibile / limita de siguranță a biletului; cota
                   totală atinsă este <strong>{generatedTicket.totalOdd.toFixed(2)}</strong>.
@@ -3710,10 +3777,10 @@ if (onlyUpcoming && (!isUpcomingOrLiveStatus || !isWithinActiveWindow)) {
                           openMatchInMatchesTab(pick.fixtureId, pick.targetTab);
                         }
                       }}
-                      className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl border border-slate-800 bg-[#080d17] p-3.5 text-left transition hover:border-emerald-400/50"
+                      className="flex w-full cursor-pointer flex-col gap-3 rounded-xl border border-slate-800 bg-[#080d17] p-3.5 text-left transition hover:border-emerald-400/50 sm:flex-row sm:items-center sm:justify-between"
                     >
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2 text-xs text-slate-400">
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
                           <span className="font-extrabold text-emerald-300">#{idx + 1}</span>
                           <span className="truncate">{pick.leagueLabel}</span>
                           <span>•</span>
@@ -3724,16 +3791,17 @@ if (onlyUpcoming && (!isUpcomingOrLiveStatus || !isWithinActiveWindow)) {
                         </div>
                         <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs font-semibold text-sky-300">
                           <span>{pick.marketLabel}</span>
-                          {pick.isRealOdd ? (
-                            <span className="rounded border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
-                              Real{pick.bookmakerName ? ` • ${pick.bookmakerName}` : ""}
-                            </span>
-                          ) : (
-                            <span className="rounded border border-slate-700 bg-slate-800/80 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
-                              Est.
-                            </span>
-                          )}
-                          {pick.valueEdgePct !== null && pick.valueEdgePct >= 3 && (
+                          {adminUser &&
+                            (pick.isRealOdd ? (
+                              <span className="rounded border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                                Real{pick.bookmakerName ? ` • ${pick.bookmakerName}` : ""}
+                              </span>
+                            ) : (
+                              <span className="rounded border border-slate-700 bg-slate-800/80 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
+                                Est.
+                              </span>
+                            ))}
+                          {adminUser && pick.valueEdgePct !== null && pick.valueEdgePct >= 3 && (
                             <span className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
                               +{pick.valueEdgePct.toFixed(1)}% value
                             </span>
@@ -3741,7 +3809,7 @@ if (onlyUpcoming && (!isUpcomingOrLiveStatus || !isWithinActiveWindow)) {
                         </div>
                       </div>
 
-                      <div className="flex shrink-0 items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2 sm:shrink-0 sm:justify-end">
                         <span
                           className={`rounded-lg border px-2.5 py-1 text-xs font-extrabold ${probBadgeClass(
                             pick.prob
@@ -3749,9 +3817,11 @@ if (onlyUpcoming && (!isUpcomingOrLiveStatus || !isWithinActiveWindow)) {
                         >
                           {pick.prob.toFixed(1)}%
                         </span>
-                        <span className="rounded-lg border border-slate-700 bg-[#0c1220] px-2.5 py-1 text-xs font-extrabold text-white">
-                          @{pick.odd.toFixed(2)}
-                        </span>
+                        {adminUser && (
+                          <span className="rounded-lg border border-slate-700 bg-[#0c1220] px-2.5 py-1 text-xs font-extrabold text-white">
+                            @{pick.odd.toFixed(2)}
+                          </span>
+                        )}
                         <button
                           type="button"
                           onClick={(e) => handleExcludeFixture(e, pick.fixtureId)}
