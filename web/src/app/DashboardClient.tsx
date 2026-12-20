@@ -1282,17 +1282,17 @@ export default function DashboardClient({
       const probNum = toNum(dp.prob);
 
       const analysisText = buildRuleBasedAnalysis({
-        marketLabel: dp.market_label,
-        prob: probNum,
-        valueEdgePct,
-        isRealOdd: Boolean(dp.is_real_odd),
-        bookmakerName: dp.is_real_odd ? dp.bookmaker_name : null,
-        adminUser,
-        validationStatus: resolvedStatus,
-        homeTeam: m?.home_team_name ?? null,
-        awayTeam: m?.away_team_name ?? null,
-        isHomeTeam: true,
-      });
+  marketLabel: dp.market_label,
+  prob: probNum,
+  valueEdgePct,
+  isRealOdd: Boolean(dp.is_real_odd),
+  bookmakerName: dp.is_real_odd ? dp.bookmaker_name : null,
+  adminUser: Boolean(adminUser),
+  validationStatus: resolvedStatus,
+  homeTeam: m?.home_team_name ?? null,
+  awayTeam: m?.away_team_name ?? null,
+  isHomeTeam: true,
+});
 
       return {
         id: `daily-${dp.id ?? index}-${dp.fixture_id}-${dp.market_label}`,
