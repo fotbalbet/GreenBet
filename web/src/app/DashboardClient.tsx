@@ -305,6 +305,8 @@ const ALLOWED_LEAGUES_BY_ID: Record<number, CompetitionMeta> = {
   334: { country: "Slovacia", label: "Cupa Slovaciei" },
 };
 
+const UPCOMING_MATCH_STATUSES = new Set(["NS", "TBD"]);
+
 function getCompetitionMeta(m: MatchRow): CompetitionMeta | null {
   if (m.league_id !== null && ALLOWED_LEAGUES_BY_ID[m.league_id]) {
     return ALLOWED_LEAGUES_BY_ID[m.league_id];
