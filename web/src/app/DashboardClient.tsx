@@ -1164,18 +1164,20 @@ export default function DashboardClient({
     };
   }, [supabaseClient]);
 
-  useEffect(() => {
+ useEffect(() => {
     if (!supabaseClient) return;
     let active = true;
     setPicksLoading(true);
 
-    supabaseClient
-      .from("daily_picks")
-      .select("*")
-      .order("pick_date", { ascending: false })
-      .order("sort_order", { ascending: true })
-      .order("id", { ascending: true })
-      .then(({ data, error }) => {
+    const loadDailyPicks = async () => {
+      try {
+        const { data, error } = await supabaseClient
+          .from("daily_picks")
+          .select("*")
+          .order("pick_date", { ascending: false })
+          .order("sort_order", { ascending: true })
+          .order("id", { ascending: true });
+
         if (!active) return;
         if (error || !Array.isArray(data)) return;
 
@@ -1192,10 +1194,12 @@ export default function DashboardClient({
             sort_order: Number(row.sort_order ?? 0),
           }))
         );
-      })
-      .finally(() => {
+      } finally {
         if (active) setPicksLoading(false);
-      });
+      }
+    };
+
+    void loadDailyPicks();
 
     return () => {
       active = false;
@@ -1213,7 +1217,6 @@ export default function DashboardClient({
     }
     return map;
   }, [allowedMatches]);
-
   const dailyAvailableDays = useMemo(() => {
     const set = new Set<string>([todayKey]);
     for (const dp of dailyPicks) {
