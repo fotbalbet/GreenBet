@@ -1362,7 +1362,7 @@ export default function DashboardClient({
       const rotated = [...ordered.slice(shift), ...ordered.slice(0, shift)];
       ordered.splice(0, ordered.length, ...rotated);
     }
-    const maxAllowed = Math.min(15, ordered.length);
+    const maxAllowed = ordered.length;
     const count = Math.max(
       1,
       Math.min(maxAllowed, Math.floor(dailyTicketCount) || 1)
@@ -3355,36 +3355,49 @@ export default function DashboardClient({
                     <span className="font-medium text-slate-300">
                       Alege numărul de meciuri pe bilet:
                     </span>
-                    <strong className="text-sm text-emerald-400">{dailyTicketCount}</strong>
+                    <strong className="text-sm text-emerald-400">
+                    {Math.min(
+                      dailyTicketCount,
+                      Math.max(1, dailyUpcomingPicks.length || 1)
+                    )}
+                  </strong>
                   </div>
 
                   <div className="mb-3 flex flex-wrap gap-1.5">
-                    {[1, 2, 3, 4, 5, 6].map((cnt) => (
-                      <button
-                        key={cnt}
-                        type="button"
-                        onClick={() => setDailyTicketCount(cnt)}
-                        className={`rounded-lg border px-3 py-1.5 text-xs font-extrabold transition ${
-                          dailyTicketCount === cnt
-                            ? "border-emerald-400 bg-emerald-500 text-slate-950"
-                            : "border-slate-700 bg-[#0c1220] text-slate-200 hover:border-emerald-500/40"
-                        }`}
-                      >
-                        {cnt} {cnt === 1 ? "meci" : "meciuri"}
-                      </button>
-                    ))}
+                    {[1, 2, 3, 4, 5, 6].map((cnt) => {
+                      const disabled = cnt > dailyUpcomingPicks.length;
+                      return (
+                        <button
+                          key={cnt}
+                          type="button"
+                          disabled={disabled}
+                          onClick={() => setDailyTicketCount(cnt)}
+                          className={`rounded-lg border px-3 py-1.5 text-xs font-extrabold transition ${
+                            disabled
+                              ? "cursor-not-allowed border-slate-800 bg-[#080d17] text-slate-600"
+                              : dailyTicketCount === cnt
+                              ? "border-emerald-400 bg-emerald-500 text-slate-950"
+                              : "border-slate-700 bg-[#0c1220] text-slate-200 hover:border-emerald-500/40"
+                          }`}
+                        >
+                          {cnt} {cnt === 1 ? "meci" : "meciuri"}
+                        </button>
+                      );
+                    })}
                   </div>
 
                   <input
                     type="range"
                     min={1}
-                    max={Math.max(1, Math.min(12, dailyRankedPicks.length || 1))}
+                    max={Math.max(1, dailyUpcomingPicks.length || 1)}
                     step={1}
-                    value={dailyTicketCount}
+                    value={Math.min(
+                      dailyTicketCount,
+                      Math.max(1, dailyUpcomingPicks.length || 1)
+                    )}
                     onChange={(e) => setDailyTicketCount(Number(e.target.value))}
                     className="w-full accent-emerald-400"
                   />
-
                   <div className="mt-3 flex gap-2">
                     <button
                       type="button"
