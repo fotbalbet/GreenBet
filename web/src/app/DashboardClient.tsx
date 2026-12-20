@@ -3041,7 +3041,7 @@ export default function DashboardClient({
                     </select>
                   </div>
 
-                  <div className="flex items-end md:col-span-2">
+                 <div className="flex items-end md:col-span-2">
                     <button
                       type="submit"
                       className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-400 bg-emerald-500 px-3 py-2 text-xs font-extrabold text-slate-950 transition hover:bg-emerald-400 sm:text-sm"
@@ -3063,7 +3063,7 @@ export default function DashboardClient({
               <section className="space-y-2.5 rounded-2xl border border-slate-800 bg-[#0c1220] p-5 lg:col-span-6">
                 <div className="mb-2 flex items-center justify-between">
                   <h3 className="text-sm font-extrabold uppercase tracking-wider text-emerald-300">
-                  Meciuri alese ({dailyRankedPicks.length})
+                    Meciuri alese ({dailyRankedPicks.length})
                   </h3>
                   <span className="text-xs text-slate-400">
                     Click pe meci pentru detalii
@@ -3081,17 +3081,15 @@ export default function DashboardClient({
                       return (
                         <div
                           key={pick.id}
-                          onClick={() => {
-                            openMatchInMatchesTab(pick.fixtureId, "overview");
-                            setMobileDetailFixtureId(pick.fixtureId);
-                          }}
                           role="button"
                           tabIndex={0}
+                          onClick={() => {
+                            openMatchInMatchesTab(pick.fixtureId, "overview");
+                          }}
                           onKeyDown={(e) => {
                             if (e.key === "Enter" || e.key === " ") {
                               e.preventDefault();
                               openMatchInMatchesTab(pick.fixtureId, "overview");
-                              setMobileDetailFixtureId(pick.fixtureId);
                             }
                           }}
                           className="flex cursor-pointer flex-col gap-2.5 rounded-xl border border-slate-800 bg-[#080d17] p-3.5 transition hover:border-emerald-400/50"
