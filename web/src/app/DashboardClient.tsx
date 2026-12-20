@@ -3112,8 +3112,8 @@ export default function DashboardClient({
                             </div>
                           </div>
 
-                          {/* Rând 4: Controale manuale & ștergere pe propria linie */}
-                          {rawRow && (
+                          {/* Rând 4: Controale manuale & ștergere doar pentru admin */}
+                          {adminUser && rawRow && (
                             <div
                               onClick={(e) => e.stopPropagation()}
                               className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-2.5"
@@ -3152,19 +3152,17 @@ export default function DashboardClient({
                                 })}
                               </div>
 
-                              {adminUser && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleRemoveDailyPick(rawRow);
-                                  }}
-                                  title="Șterge din Meciurile zilei"
-                                  className="rounded-lg border border-slate-800 bg-[#0c1220] p-1.5 text-slate-400 transition hover:border-rose-500/40 hover:bg-rose-950/40 hover:text-rose-300"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
-                              )}
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleRemoveDailyPick(rawRow);
+                                }}
+                                title="Șterge din Meciurile zilei"
+                                className="rounded-lg border border-slate-800 bg-[#0c1220] p-1.5 text-slate-400 transition hover:border-rose-500/40 hover:bg-rose-950/40 hover:text-rose-300"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
                             </div>
                           )}
                         </div>
