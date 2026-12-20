@@ -1336,10 +1336,23 @@ export default function DashboardClient({
 
   const dailyExcludedSet = useMemo(() => new Set<string>(dailyExcludedIds), [dailyExcludedIds]);
 
+  const dailyUpcomingPicks = useMemo(() => {
+    return dailyRankedPicks.filter((p) => {
+      if (dailyExcludedSet.has(p.id)) return false;
+      const m = matchByFixtureId.get(p.fixtureId);
+      const status = (m?.status ?? "").toUpperCase();
+      if (status) {
+        return UPCOMING_MATCH_STATUSES.has(status);
+      }
+      // Fallback dacă meciul nu e găsit în map: păstrează doar dacă nu are scor deja
+      return !p.scoreLabel;
+    });
+  }, [dailyRankedPicks, dailyExcludedSet, matchByFixtureId]);
+
   const dailyGeneratedTicket = useMemo(() => {
-    const eligible = dailyRankedPicks.filter((p) => !dailyExcludedSet.has(p.id));
+    const eligible = dailyUpcomingPicks;
     if (eligible.length === 0) {
-      return { picks: [], totalOdd: 0, realOddsCount: 0 };
+      return { picks: [], totalOdd: 0, realOddsCount: 0, availableCount: 0 };
     }
     const ordered = [...eligible];
     if (dailyTicketSeed > 0 && ordered.length > 1) {
@@ -1347,15 +1360,21 @@ export default function DashboardClient({
       const rotated = [...ordered.slice(shift), ...ordered.slice(0, shift)];
       ordered.splice(0, ordered.length, ...rotated);
     }
+    const maxAllowed = Math.min(15, ordered.length);
     const count = Math.max(
       1,
-      Math.min(15, Math.floor(dailyTicketCount) || 1, ordered.length)
+      Math.min(maxAllowed, Math.floor(dailyTicketCount) || 1)
     );
     const chosen = ordered.slice(0, count);
     const totalOdd = Number(chosen.reduce((acc, item) => acc * item.odd, 1).toFixed(2));
     const realOddsCount = chosen.filter((item) => item.isRealOdd).length;
-    return { picks: chosen, totalOdd, realOddsCount };
-  }, [dailyRankedPicks, dailyExcludedSet, dailyTicketCount, dailyTicketSeed]);
+    return {
+      picks: chosen,
+      totalOdd,
+      realOddsCount,
+      availableCount: ordered.length,
+    };
+  }, [dailyUpcomingPicks, dailyTicketCount, dailyTicketSeed]);
 
   const valueFixtureIds = useMemo(() => {
     const allPicks = buildAllCandidatePicksForMatches(allowedMatches);
