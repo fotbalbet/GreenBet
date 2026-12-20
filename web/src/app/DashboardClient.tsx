@@ -1925,32 +1925,10 @@ export default function DashboardClient({
       // Ignorăm dacă clipboard-ul este blocat de browser
     }
   };
+
   const handleExcludeFixture = (e: React.MouseEvent, fixtureId: number) => {
     e.stopPropagation();
     setExcludedFixtureIds((prev) => (prev.includes(fixtureId) ? prev : [...prev, fixtureId]));
-  };
-
-  const handleCopyTicket = async () => {
-    if (generatedTicket.picks.length === 0) return;
-    const lines = [
-      `GreenBet • Bilet (${formatDayLabelRo(ticketDayKey)}) — Cotă totală: @${generatedTicket.totalOdd.toFixed(2)}`,
-      ...generatedTicket.picks.map(
-        (pick, i) =>
-          `${i + 1}. ${pick.matchLabel} | ${pick.marketLabel} (${pick.prob.toFixed(1)}%) @${pick.odd.toFixed(2)}${
-            pick.isRealOdd ? ` [Real${pick.bookmakerName ? ` • ${pick.bookmakerName}` : ""}]` : " [Est.]"
-          }${pick.valueEdgePct !== null && pick.valueEdgePct >= 3 ? ` (+${pick.valueEdgePct.toFixed(1)}% value)` : ""}`
-      ),
-    ];
-    const text = lines.join("\n");
-    try {
-      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-        setCopiedTicket(true);
-        setTimeout(() => setCopiedTicket(false), 2000);
-      }
-    } catch {
-      // Ignorăm dacă clipboard-ul este blocat de browser
-    }
   };
 
   const navItems: { key: NavSection; label: string; icon: React.ReactNode; badge?: number }[] = [
@@ -1975,7 +1953,7 @@ export default function DashboardClient({
     },
     { key: "tickets", label: "Bilete", icon: <Ticket className="h-4 w-4" /> },
     { key: "chat", label: "Chat", icon: <MessageSquare className="h-4 w-4" /> },
-];
+  ];
 
   return (
     <div className="min-h-screen bg-[#070b12] text-slate-100">
