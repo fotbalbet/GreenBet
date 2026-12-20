@@ -154,8 +154,8 @@ interface RankedPick {
   targetTab: DetailTab;
   validationStatus?: PickValidationStatus;
   scoreLabel?: string | null;
+  analysisText?: string;
 }
-
 interface CompetitionMeta {
   country: string;
   label?: string;
