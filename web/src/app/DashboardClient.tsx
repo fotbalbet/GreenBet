@@ -24,7 +24,7 @@ import {
   X as CloseIcon,
 } from "lucide-react";
 import ChatBox from "./ChatBox";
-import { buildRuleBasedAnalysis } from "@/lib/ruleBasedAnalysis";
+import { buildRuleBasedAnalysis } from "../lib/ruleBasedAnalysis";
 
 export interface PasserStat {
   player_name: string;
