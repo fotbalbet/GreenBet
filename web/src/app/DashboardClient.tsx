@@ -1929,6 +1929,40 @@ export default function DashboardClient({
     }
   };
 
+  const handleCopyDailyTicket = async () => {
+    if (dailyRankedPicks.length === 0) return;
+
+    const header = `GreenBet • Meciurile zilei (${formatDayLabelRo(dailyDateKey)})`;
+
+    const lines = [
+      header,
+      ...dailyRankedPicks.map((pick, i) => {
+        const base = `${i + 1}. ${pick.matchLabel} | ${pick.marketLabel} (${pick.prob.toFixed(1)}%)`;
+        if (!adminUser) return base;
+
+        const sourceTag = pick.isRealOdd
+          ? ` [Real${pick.bookmakerName ? ` • ${pick.bookmakerName}` : ""}]`
+          : " [Est.]";
+        const valueTag =
+          pick.valueEdgePct !== null && pick.valueEdgePct >= 3
+            ? ` (+${pick.valueEdgePct.toFixed(1)}% value)`
+            : "";
+
+        return `${base} @${pick.odd.toFixed(2)}${sourceTag}${valueTag}`;
+      }),
+    ];
+
+    const text = lines.join("\n");
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        setCopiedDailyTicket(true);
+        setTimeout(() => setCopiedDailyTicket(false), 2000);
+      }
+    } catch {
+      // Ignorăm dacă clipboard-ul este blocat de browser
+    }
+  };
   const handleExcludeFixture = (e: React.MouseEvent, fixtureId: number) => {
     e.stopPropagation();
     setExcludedFixtureIds((prev) => (prev.includes(fixtureId) ? prev : [...prev, fixtureId]));
