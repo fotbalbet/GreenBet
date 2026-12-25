@@ -93,8 +93,57 @@ export default async function HomePage() {
     }
   }
 
-  const matches: MatchRow[] = (fixturesData ?? []).map((raw) => {
+const initialDailyPicks: DailyPickItem[] = (dailyPicksData ?? []).map((raw) => {
+    const d = raw as Record<string, unknown>;
+    return {
+      id: d.id !== undefined ? Number(d.id) : undefined,
+      fixture_id: Number(d.fixture_id),
+      pick_date: typeof d.pick_date === "string" ? d.pick_date : "",
+      market_label: typeof d.market_label === "string" ? d.pick_date : "",
+      prob: Number(d.prob ?? 0),
+      odd: Number(d.odd ?? 1),
+      is_real_odd: Boolean(d.is_real_odd),
+      bookmaker_name: typeof d.bookmaker_name === "string" ? d.bookmaker_name : null,
+      sort_order: Number(d.sort_order ?? 0),
+    };
+  });
+
+  // Atenție: în fragmentul tău de mai sus, păstrează linia originală:
+  // market_label: typeof d.market_label === "string" ? d.market_label : "",
+
+  const existingFixtureIds = new Set(fixtureIds);
+  const missingDailyFixtureIds = Array.from(
+    new Set(
+      initialDailyPicks
+        .map((dp) => dp.fixture_id)
+        .filter((id) => Number.isFinite(id) && id > 0 && !existingFixtureIds.has(id))
+    )
+  );
+
+  const extraFixtures: Record<string, unknown>[] = [];
+  for (let i = 0; i < missingDailyFixtureIds.length; i += chunkSize) {
+    const chunk = missingDailyFixtureIds.slice(i, i + chunkSize);
+    const { data: extraRows } = await supabase
+      .from("fixtures")
+      .select("*")
+      .in("fixture_id", chunk)
+      .limit(2000);
+
+    if (Array.isArray(extraRows)) {
+      extraFixtures.push(...(extraRows as Record<string, unknown>[]));
+    }
+  }
+
+  const combinedFixturesMap = new Map<number, Record<string, unknown>>();
+  for (const raw of [...(fixturesData ?? []), ...extraFixtures]) {
     const f = raw as Record<string, unknown>;
+    const fixtureId = Number(f.fixture_id);
+    if (Number.isFinite(fixtureId) && fixtureId > 0 && !combinedFixturesMap.has(fixtureId)) {
+      combinedFixturesMap.set(fixtureId, f);
+    }
+  }
+
+  const matches: MatchRow[] = Array.from(combinedFixturesMap.values()).map((f) => {
     const fixtureId = Number(f.fixture_id);
     return {
       fixture_id: fixtureId,
@@ -113,21 +162,6 @@ export default async function HomePage() {
       away_goals:
         f.away_goals !== null && f.away_goals !== undefined ? Number(f.away_goals) : null,
       prediction: predMap.get(fixtureId) ?? null,
-    };
-  });
-
-  const initialDailyPicks: DailyPickItem[] = (dailyPicksData ?? []).map((raw) => {
-    const d = raw as Record<string, unknown>;
-    return {
-      id: d.id !== undefined ? Number(d.id) : undefined,
-      fixture_id: Number(d.fixture_id),
-      pick_date: typeof d.pick_date === "string" ? d.pick_date : "",
-      market_label: typeof d.market_label === "string" ? d.market_label : "",
-      prob: Number(d.prob ?? 0),
-      odd: Number(d.odd ?? 1),
-      is_real_odd: Boolean(d.is_real_odd),
-      bookmaker_name: typeof d.bookmaker_name === "string" ? d.bookmaker_name : null,
-      sort_order: Number(d.sort_order ?? 0),
     };
   });
 
