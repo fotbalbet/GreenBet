@@ -99,7 +99,7 @@ const initialDailyPicks: DailyPickItem[] = (dailyPicksData ?? []).map((raw) => {
       id: d.id !== undefined ? Number(d.id) : undefined,
       fixture_id: Number(d.fixture_id),
       pick_date: typeof d.pick_date === "string" ? d.pick_date : "",
-      market_label: typeof d.market_label === "string" ? d.pick_date : "",
+      market_label: typeof d.market_label === "string" ? d.market_label : String(d.market_label ?? ""),
       prob: Number(d.prob ?? 0),
       odd: Number(d.odd ?? 1),
       is_real_odd: Boolean(d.is_real_odd),
