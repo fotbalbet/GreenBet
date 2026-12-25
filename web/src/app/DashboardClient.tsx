@@ -160,6 +160,17 @@ interface CompetitionMeta {
   country: string;
   label?: string;
 }
+interface HistoricalMatchMeta {
+  fixture_id: number;
+  league_id: number | null;
+  league_name: string;
+  match_date: string;
+  status: string;
+  home_team_name: string;
+  away_team_name: string;
+  home_goals: number | null;
+  away_goals: number | null;
+}
 
 const ALLOWED_LEAGUES_BY_ID: Record<number, CompetitionMeta> = {
   // Cupe Europene de Cluburi
@@ -1101,6 +1112,9 @@ export default function DashboardClient({
   const [dailyTicketSeed, setDailyTicketSeed] = useState<number>(0);
   const [dailyExcludedIds, setDailyExcludedIds] = useState<string[]>([]);
   const [copiedDailyTicket, setCopiedDailyTicket] = useState<boolean>(false);
+  const [historicalMatchesById, setHistoricalMatchesById] = useState<
+    Record<number, HistoricalMatchMeta>
+  >({});
   const [manualPickOverrides, setManualPickOverrides] = useState<
     Record<string, ManualPickOverride>
   >(() => {
@@ -1253,19 +1267,91 @@ export default function DashboardClient({
     return dailyPicks.filter((dp) => dp.pick_date === dailyDateKey);
   }, [dailyPicks, dailyDateKey]);
 
+  useEffect(() => {
+    if (!supabaseClient || currentDayDailyPicks.length === 0) return;
+
+    const missingIds = Array.from(
+      new Set(
+        currentDayDailyPicks
+          .map((dp) => dp.fixture_id)
+          .filter(
+            (id) => !matchByFixtureId.has(id) && !historicalMatchesById[id]
+          )
+      )
+    );
+
+    if (missingIds.length === 0) return;
+
+    let active = true;
+
+    const loadMissingMatches = async () => {
+      const { data, error } = await supabaseClient
+        .from("matches")
+        .select(
+          "fixture_id, league_id, league_name, match_date, status, home_team_name, away_team_name, home_goals, away_goals"
+        )
+        .in("fixture_id", missingIds);
+
+      if (!active || error || !Array.isArray(data) || data.length === 0) {
+        return;
+      }
+
+      setHistoricalMatchesById((prev) => {
+        const next = { ...prev };
+        for (const row of data) {
+          const id = Number(row.fixture_id);
+          if (!Number.isFinite(id)) continue;
+          next[id] = {
+            fixture_id: id,
+            league_id: row.league_id !== null ? Number(row.league_id) : null,
+            league_name: String(row.league_name ?? "Competiție"),
+            match_date: String(row.match_date ?? ""),
+            status: String(row.status ?? ""),
+            home_team_name: String(row.home_team_name ?? `Echipa gazdă #${id}`),
+            away_team_name: String(row.away_team_name ?? `Echipa oaspete #${id}`),
+            home_goals: row.home_goals !== null ? Number(row.home_goals) : null,
+            away_goals: row.away_goals !== null ? Number(row.away_goals) : null,
+          };
+        }
+        return next;
+      });
+    };
+
+    void loadMissingMatches();
+
+    return () => {
+      active = false;
+    };
+  }, [supabaseClient, currentDayDailyPicks, matchByFixtureId, historicalMatchesById]);
+
   const dailyRankedPicks = useMemo<RankedPick[]>(() => {
     return currentDayDailyPicks.map((dp, index) => {
-      const m = matchByFixtureId.get(dp.fixture_id);
-      const meta = m ? getCompetitionMeta(m) : null;
+  const m = matchByFixtureId.get(dp.fixture_id);
+      const fallbackMatch = !m ? historicalMatchesById[dp.fixture_id] : undefined;
+      const meta = m
+        ? getCompetitionMeta(m)
+        : fallbackMatch?.league_id !== null &&
+            fallbackMatch?.league_id !== undefined
+          ? ALLOWED_LEAGUES_BY_ID[fallbackMatch.league_id] ?? null
+          : null;
       const leagueLabel = m
         ? meta
           ? `${meta.country} • ${meta.label ?? m.league_name}`
           : m.league_name
-        : "Competiție";
+        : fallbackMatch
+          ? meta
+            ? `${meta.country} • ${meta.label ?? fallbackMatch.league_name}`
+            : fallbackMatch.league_name
+          : "Competiție";
       const matchLabel = m
         ? `${m.home_team_name} vs ${m.away_team_name}`
-        : `Meci #${dp.fixture_id}`;
-      const matchDate = m?.match_date ?? `${dp.pick_date}T18:00:00Z`;
+        : fallbackMatch
+          ? `${fallbackMatch.home_team_name} vs ${fallbackMatch.away_team_name}`
+          : `Meci #${dp.fixture_id}`;
+      const matchDate =
+        m?.match_date ??
+        fallbackMatch?.match_date ??
+        `${dp.pick_date}T18:00:00Z`;
       const impliedPct = dp.odd > 1 ? 100 / dp.odd : 0;
       const valueEdgePct =
         dp.is_real_odd && impliedPct > 0
@@ -1320,7 +1406,7 @@ export default function DashboardClient({
         analysisText,
       };
     });
-  }, [currentDayDailyPicks, matchByFixtureId, manualPickOverrides, adminUser]);
+  }, [currentDayDailyPicks, matchByFixtureId, historicalMatchesById, manualPickOverrides, adminUser]);
 
   const dailyValidationSummary = useMemo(() => {
     let won = 0;
