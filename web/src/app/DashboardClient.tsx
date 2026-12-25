@@ -1245,12 +1245,39 @@ export default function DashboardClient({
     return Array.from(set).sort((a, b) => b.localeCompare(a));
   }, [dailyPicks, allowedMatches, todayKey]);
 
+  const addableMatches = useMemo(() => {
+    const nowMs = Date.now();
+    return allowedMatches.filter((m) => {
+      const dk = getDateKeyFromIso(m.match_date);
+      if (!dk || dk < todayKey) return false;
+
+      const status = (m.status || "").toUpperCase();
+      const isFinished =
+        status === "FT" ||
+        status === "AET" ||
+        status === "PEN" ||
+        status === "PST" ||
+        status === "CANC" ||
+        status === "ABD" ||
+        status === "AWD" ||
+        status === "WO";
+      if (isFinished) return false;
+
+      const matchMs = Date.parse(m.match_date);
+      if (Number.isFinite(matchMs) && matchMs < nowMs - 15 * 60 * 1000) {
+        return false;
+      }
+
+      return true;
+    });
+  }, [allowedMatches, todayKey]);
+  
   const candidateMatchesForDaily = useMemo(() => {
-    const dayMatches = allowedMatches.filter(
+    const dayMatches = addableMatches.filter(
       (m) => getDateKeyFromIso(m.match_date) === dailyDateKey
     );
-    return dayMatches.length > 0 ? dayMatches : allowedMatches;
-  }, [allowedMatches, dailyDateKey]);
+    return dayMatches.length > 0 ? dayMatches : addableMatches;
+  }, [addableMatches, dailyDateKey]);
 
   useEffect(() => {
     if (candidateMatchesForDaily.length > 0) {
